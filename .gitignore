@@ -1,10 +1,7 @@
 iwads/
-builds/*/target/
-builds/**/node_modules/
+# Generated code belongs in the doom-builds repo, never here
+/builds/
 *.wad
 videos/**/*.mp4
 reference-frames/
-results/transcripts/
-builds/*/out/
-results/bin/
 videos/

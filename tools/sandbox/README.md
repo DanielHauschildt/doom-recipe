@@ -37,7 +37,7 @@ One user per build: `doombuild` (WAT), `doombuild2` (WGSL), `doombuild3` (Forth)
   that token expires.
 - `run-isolated.sh` gives the user a private `/tmp`, `/var/tmp` and `/dev/shm` and hides
   other users' processes. `build.sh <user> <variant>` starts a build with it.
-- `reset.sh` wipes `doombuild` between builds. Archive the build first.
+- `reset.sh` wipes `doombuild` between builds. Archive the build first (`collect.sh` writes to the separate `doom-builds` repo).
 
 Builds that share the machine and the plan's rate limits can slow each other down, so
 their wall-clock times are not directly comparable with the Rust run, which ran alone.

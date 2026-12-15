@@ -6,6 +6,9 @@ set -eu
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 U=$1; CRED=$2; SRC=/home/doombuild; H=/home/$U; SPEC=${3:-$SRC/spec}
 [ ! -e "$H/spec" ] || { echo "$U already has a spec; use a new user" >&2; exit 1; }
+# The sandbox may hold the recipe only: refuse source code or a git history (old commits contain builds).
+BAD=$(find "$SPEC" \( -name .git -o -type f ! -name '*.md' ! -name '*.json' ! -name '*.wad' ! -name '*.txt' \) -print)
+[ -z "$BAD" ] || { echo "not spec-only, refusing:" >&2; echo "$BAD" >&2; exit 1; }
 id "$U" >/dev/null 2>&1 || useradd -m -s /bin/bash "$U"
 chmod 700 "$H"
 # Network first: same allowlist chain as doombuild (proxy on 127.0.0.1:8899 only).

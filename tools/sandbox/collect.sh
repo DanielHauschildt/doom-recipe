@@ -1,15 +1,15 @@
 #!/bin/bash
 # Archive a finished sandbox build: collect.sh <user> <variant>. Copies only committed source, the transcript and the binary.
 set -eu
-U=$1; V=$2; D=$(cd "$(dirname "$0")/../.." && pwd); A=$D/builds/heldout-$V; T=$D/results/transcripts; W=/home/$U/work
+U=$1; V=$2; D=$(cd "$(dirname "$0")/../.." && pwd); B=${DOOM_BUILDS:-$D/../doom-builds}; A=$B/heldout-$V; T=$B/transcripts; W=/home/$U/work
 [ ! -e "$A" ] || { echo "$A exists already" >&2; exit 1; }
-mkdir -p "$A" "$T" "$D/results/bin"
+mkdir -p "$A" "$T" "$B/bin"
 sudo -n cat "$W/$V-exit.txt" "$W/$V-start.txt"
 echo "uncommitted files:"; sudo -n git -c safe.directory='*' -C "$W/$V" status --short | head
 sudo -n git -c safe.directory='*' -C "$W/$V" archive HEAD | tar -C "$A" -xf -
 sudo -n cat "$W/$V-session.jsonl" > "$T/heldout-$V.jsonl"
 sudo -n tar -C "/home/$U/.claude/projects" -czf - . > "$T/heldout-$V-projects.tgz"
-sudo -n cat "$W/$V/target/release/doom-rs" > "$D/results/bin/heldout-$V"; chmod 755 "$D/results/bin/heldout-$V"
+sudo -n cat "$W/$V/target/release/doom-rs" > "$B/bin/heldout-$V"; chmod 755 "$B/bin/heldout-$V"
 python3 -I - "$T/heldout-$V.jsonl" <<'PY'
 import json,sys
 for l in open(sys.argv[1]):

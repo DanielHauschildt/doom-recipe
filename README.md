@@ -27,6 +27,9 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `GOAL.md` | The full task: four builds (Rust, WAT, WGSL/wgpu, Forth), videos, benchmark, self-improving spec loop |
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
+**No generated code in this repo.** Engines built from the spec live in the separate private repo
+`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Build agents never see that repo.
+
 ## Quick start for an implementing agent
 
 1. Read `spec/00` and `spec/13`. Then follow the build order in `spec/13.3`.
@@ -47,8 +50,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).
 - Reference hashes: generated for all Freedoom demos.
-- Not done yet: the `-framedump` option in the reference, the builds, the videos and the
-  benchmark (see `GOAL.md`).
+- Results of the zero-shot builds: `results/scoreboard.md`. Not done yet: the benchmark (see `GOAL.md`).
 
 ## License
 
