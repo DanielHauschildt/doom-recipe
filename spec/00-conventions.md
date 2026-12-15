@@ -1,78 +1,150 @@
-# 00 — Conventions used by every chapter
+# 00 — Words, numbers and how to read this
 
-This specification describes the behavior of the DOOM engine as released by id Software
-under the GNU GPL v2 (linuxdoom-1.10). It is derived from that source and is itself
-distributed under GPLv2 (see `../LICENSE-GPLv2.txt`). It contains **no game assets**:
-graphics, sounds, music and levels come from an IWAD the
-user supplies (an original `DOOM.WAD`/`DOOM2.WAD`, or the free Freedoom IWADs). The English UI strings (pickup messages, menus, level names,
-finale texts) are part of the GPL source (`d_englsh.h`), not the IWAD; chapters 07 and 10
-quote them where needed.
+This is a description of how the game DOOM behaves. It says what happens, in which order and with which
+numbers. It doesn't say how to write the program: any structure is fine as long as the results are the same.
 
-## Goal: demo-exact behavior
+It contains no game assets. Graphics, sounds, music and levels come from a game file (IWAD) that the player
+supplies: an original `DOOM.WAD` or `DOOM2.WAD`, or the free Freedoom files. The English texts are in chapters 07 and 10.
+The description is derived from id Software's GPL release and is under GPLv2 (`../LICENSE-GPLv2.txt`).
 
-"Correct" means **demo sync**: feeding the same sequence of tic commands into a
-conforming implementation and into the original produces bit-identical game state on
-every tic. The IWADs' own `DEMO1`..`DEMO4` lumps are the primary acceptance tests
-(chapter 13). Anything that affects game state must be reproduced exactly, including
-the original's bugs, overflows, truncations and order of evaluation. Rendering and audio
-need to be visually/audibly identical but do not affect sync.
+## 1. What "correct" means
 
-## Notation
+The same player input must lead to exactly the same game state on every tic. The recordings (demos) in the game
+files test this (chapter 13). So everything that affects the game state must match exactly, including the
+original's mistakes, overflows and roundings. Where the text says "an original mistake that must be kept", keep it.
+Picture and sound must match too, but they never influence the game.
 
-- **Integers.** `int32`, `uint32`, `int16`, `uint8` etc. All game-logic arithmetic is on
-  32-bit two's-complement integers that **wrap on overflow** (implement with explicit
-  wrapping; never let a language trap or promote to 64-bit silently). Integer division
-  truncates toward zero; `>>` on signed values is an **arithmetic** shift.
-- **fixed_t** — `int32` in 16.16 fixed point. `FRACBITS = 16`, `FRACUNIT = 65536`.
-- **angle_t** — `uint32` binary angle; `ANG90 = 0x40000000`, `ANG180 = 0x80000000`,
-  `ANG270 = 0xC0000000`, `ANG45 = 0x20000000`. Wraps freely.
-- **FINEANGLES = 8192**, `ANGLETOFINESHIFT = 19`; `fineangle = angle >> 19`.
-- **tic** — one game-logic step; `TICRATE = 35` per second.
-- Map units: 1 unit = 1 pixel at native scale; a map coordinate is a fixed_t.
-- `P_Random()` is the **play** RNG (affects sync); `M_Random()` is the **menu/visual** RNG
-  (never affects sync). Every chapter marks each `P_Random` call site with **[RNG]**, in
-  call order, because the number and order of calls is what keeps demos in sync.
-- Pseudocode is C-like. `a := b` assigns. Original function names (e.g. `P_XYMovement`)
-  are kept so the reader can cross-reference the GPL source.
+**Order matters.** When a rule lists effects, they happen in that order. If one effect ends a rule early, the later
+ones don't happen. "Nothing happens" means no effect and no random draw.
 
-## Data files (`../data/*.json`)
+## 2. Numbers
 
-Exact tables extracted mechanically by `../tools/extract_tables.py`. Each file is
-`{"_license": ..., "data": ...}`. Index order is the original enum order and is
-significant (saves, demos and DeHackEd-style patches refer to indices).
+- **Whole numbers** in game rules have 32 bits with a sign and **wrap around** when they overflow. Never use
+  wider numbers or decimals unless a rule says so.
+- **Division** cuts off toward zero. **Halving** (and "shifting right") rounds down, also for negative values. The
+  text says which one applies; for negative odd numbers they differ.
+- **Remainder** takes the sign of the number that is divided.
+- **Fixed-point number**: counts 1/65536ths. Positions, distances, sizes, momentum and missile speeds are
+  fixed-point. **1 unit** = 65536. A size written "64 units" is stored as 64 × 65536. Where a number is meant as stored, the
+  text says **raw**.
+- **Angle**: an unsigned 32-bit number where a full turn is 2³². 0 is east, 90° (`0x40000000`) is north. Angles
+  wrap. "Clockwise" lowers the number. An angle difference is unsigned unless the text says signed.
+- **Along an angle**: the angle without its lowest 19 bits is the table index, 0 to 8191. x is the length times the
+  cosine entry and y the length times the sine entry, each with fixed-point multiplication (chapter 02).
+- **Distance**: the approximate distance of chapter 02 §6, from x and y only.
+
+## 3. Random numbers
+
+There are two sequences that read the same table (chapter 02 §9).
+
+- A **draw** takes the next value, 0 to 255, of the **game** sequence. Its number and order keep recordings in step,
+  so count every draw, even if it only chooses a sound. Chapter text marks the order. Creating any object makes one draw.
+- A **display draw** takes the next value of the **display** sequence, for things that never influence the game.
+- **Roll *s* × *k***: one draw, its remainder by *s*, plus 1, times *k*.
+- **Spread *n***: two draws, (first − second) × 2ⁿ, added with wraparound.
+
+## 4. Time
+
+A **tic** is one step of the game, 35 per second. The **game clock** counts all tics since the program started and is never
+reset. The **level clock** counts tics since the level started.
+
+## 5. Glossary
+
+Every chapter uses these terms. Those in the table of chapter 14 are also what the state check reads.
+
+**Objects**
+
+| Term | Meaning |
+|---|---|
+| object | anything in the level that isn't part of the map: players, monsters, missiles, items, decorations, puffs |
+| type | one of the 137 kinds of object in `things.json` |
+| state | one of the 967 animation steps in `states.json`. It shows one picture for its duration, then the next state follows. Duration −1 means forever. State 0 ("none") removes the object |
+| action | an effect that runs when an object or weapon **enters** a state. `states.json` gives its label |
+| x, y, z | position of the center; z is the height of its **bottom** |
+| radius, height | size. The radius is half the side of a square, not of a circle |
+| momentum x, y, z | movement per tic |
+| floor below, ceiling above | the heights between which the object stands. They are stored per object and updated only when a rule says so |
+| health | remaining health of the object |
+| flags | yes/no properties, in `flags.json` |
+| target | whom it is after; for a missile, who fired it |
+| second target | another object that two monsters and the homing missile remember |
+| loyalty | how long a monster refuses to change its target |
+| reaction time | delay before it acts |
+| walking direction | 0 to 7, or 8 for none (chapter 06 §0.2) |
+| step count | steps left before a monster picks a new direction |
+| next player | the player number a monster checks next, 0 to 3 |
+| mover | something that works each tic without being an object: a moving door, floor, ceiling or lift, or a changing light |
+| order of creation | objects and movers take their turn each tic in the order in which they were created. A new one comes last and still gets its turn in the same tic |
+
+**Players**
+
+| Term | Meaning |
+|---|---|
+| player | one of up to four players, numbered 0 to 3. The player's **body** is an object |
+| viewed player | the player whose view is shown on this computer |
+| player's health | a value of its own besides the body's health. It is never below 0; the body's can be |
+| command | a player's input for one tic: forward, sideways, turn, buttons |
+| weapon picture, flash picture | the two pictures of the weapon in front of the view. Each has a state, a remaining duration and a position |
+| carried weapon, next weapon | the weapon in hand, and the one being changed to |
+
+**Map**
+
+| Term | Meaning |
+|---|---|
+| line | a map line (linedef). Its **front** is on the right when you look from its first to its second point |
+| side | the wall textures on one side of a line |
+| sector | an area with one floor, ceiling and light |
+| subsector | a convex piece of a sector, from the map file |
+| opening | the vertical gap between the two sectors of a line: from the higher floor to the lower ceiling |
+| block | one cell of the blockmap, 128 × 128 units |
+| line special, sector special | the number in the map that says what a line or sector does (chapter 08) |
+| tag | the number that connects a line to sectors |
+
+**Results that outlive a rule.** A few rules leave a value behind that a later, unrelated rule reads:
+
+| Term | Meaning |
+|---|---|
+| last shot range | the range used by the last aim or shot of anyone |
+| last aimed object | the object found by the last aim, or none |
+| touched lines | the special lines touched by the last position check, in order, and their count |
+| player on ground | whether the player handled last stood on the ground |
+
+## 6. Data files (`../data/*.json`)
+
+The order of the entries matters, because maps, recordings, saved games and patches refer to numbers.
 
 | File | Contents |
 |---|---|
-| `states.json` | 967 state records: sprite, frame (low 15 bits), fullbright (bit 15), tics, action function name or null, nextstate, misc1, misc2 |
-| `mobjinfo.json` | 137 object types with all 23 `mobjinfo_t` fields (fixed_t values already multiplied out) |
-| `sprnames.json` | 138 four-letter sprite name prefixes |
-| `sfx.json`, `music.json` | sound/music lump name stems (`DS`+name, `D_`+name) and sound priority/link data |
-| `weaponinfo.json` | 9 weapons: ammo type and state indices |
-| `finesine.json` (10240), `finetangent.json` (4096), `tantoangle.json` (2049) | trig tables; `finecosine[i] = finesine[i + 2048]` |
-| `rndtable.json` | the 256-byte random table |
-| `switches.json`, `animdefs.json` | switch texture pairs and animated flats/textures |
-| `mobjflags.json`, `enums.json` | flag bit values and all enum name lists |
-| `gammatable.json` | 5 × 256 gamma correction curves (display only) |
+| `things.json` | 137 object types: size, speed, health, flags, sounds, and the states they enter. Sizes and missile speeds are raw fixed-point; monster speed is in whole units |
+| `states.json` | 967 states: sprite, picture ("frame", 0 = A), full brightness, duration, action, next state |
+| `weapons.json` | 9 weapons: ammo and states |
+| `flags.json` | the value of each flag. Several flags add up |
+| `sprites.json` | 138 sprite names of four letters |
+| `sounds.json`, `music.json` | sound and music names. The file's lump is `DS` + name, or `D_` + name |
+| `sine.json` (10240), `tangent.json` (4096), `arctangent.json` (2049) | tables for angles. Cosine of index *i* is sine entry *i* + 2048 |
+| `random.json` | the 256 random values |
+| `switches.json`, `animations.json` | switch textures, and animated floors and walls |
+| `gamma.json` | 5 brightness curves of 256 values, for the display |
 
-Do **not** regenerate trig tables from `sin()`; use the files.
+Use the angle tables as they are. Calculated sines differ in the last digits.
 
-## Chapter map
+## 7. Chapters
 
 | File | Subject |
 |---|---|
-| 01-game-loop.md | startup, main loop, tic timing, ticcmd, game states, input, config, cheats, netgame basics |
-| 02-math-and-random.md | fixed-point ops, angles, tables, RNG, bbox, point-to-angle |
-| 03-wad-and-data-formats.md | WAD, map lumps, level setup, textures/patches/flats, palettes, colormaps |
-| 04-objects-and-thinkers.md | thinker list, mobj lifecycle, states, spawning, map things, player movement |
-| 05-movement-collision-sight.md | P_TryMove, blockmap, line/thing iteration, sliding, hitscan, sight |
-| 06-monsters.md | monster AI and every monster action function |
-| 07-weapons-items-damage.md | player weapons (psprites), pickups, damage, death, items |
-| 08-sectors-and-specials.md | linedef/sector specials, doors, floors, ceilings, plats, lights, switches, teleports |
-| 09-renderer.md | BSP renderer, walls, planes, sprites, lighting, sky, screen effects |
-| 10-ui.md | status bar, HUD messages, automap, menus, intermission, finale, wipes |
-| 11-sound-and-music.md | sound channels, priority, distance attenuation, sfx and MUS formats |
-| 12-demos-and-saves.md | demo lump format, recording/playback, savegame format |
-| 13-conformance.md | acceptance tests, known linuxdoom vs DOS v1.9 differences, build order for an agent |
-| 14-state-hash.md | per-tic state hash, CLI options every implementation must offer |
-| 15-iwad-dehacked.md | the DEHACKED subset needed for Freedoom IWADs |
-| 16-game-versions.md | executable-version profiles (v1.2 … Final Doom) and every version-dependent rule |
+| 01 | start, tics, commands, input, game flow, settings, cheats, multiplayer |
+| 02 | fixed-point math, angles, distance, random numbers |
+| 03 | game files, maps, textures, sprites, colors |
+| 04 | objects, states, creation, physics, the player's movement |
+| 05 | collision, sliding, shots, sight, blasts, crushing |
+| 06 | monsters |
+| 07 | weapons, items, damage, death |
+| 08 | doors, floors, lifts, lights, switches, teleports |
+| 09 | the 3D picture |
+| 10 | status bar, messages, automap, menus, intermission, finale |
+| 11 | sound and music |
+| 12 | recordings and saved games |
+| 13 | what exactly is the target, tests, order of work |
+| 14 | state check and command line |
+| 15 | patches inside game files |
+| 16 | differences between game versions |

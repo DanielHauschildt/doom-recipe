@@ -21,7 +21,7 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |
 | `reference-hashes/` | Reference hashes for all 8 Freedoom demos (52,897 tics) |
-| `tools/extract_tables.py` | Regenerates `data/` from the GPL source |
+| `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
 | `tools/reference/` | Builds the reference port (Chocolate Doom + state hash) |
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
 | `.claude/skills/pure-spec/` | How to write the spec: behavior only, no code. Checked by `tools/check-pure.py` |

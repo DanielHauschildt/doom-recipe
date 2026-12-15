@@ -5,7 +5,7 @@ import glob, os, re, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 files = sys.argv[1:] or sorted(glob.glob(root + "/spec/[01]*.md") + glob.glob(root + "/spec/overrides/*.md"))
 RULES = [
-    ("code block", r"^\s*(```|~~~)"),
+    ("code block", r"^\s*(```|~~~)(?!text)\S*\s*$"),
     ("source function", r"\b(?:[APGRSTVWMDIFZ]|EV|PIT|PTR|AM|ST|HU|WI|STlib|HUlib|MIDI|OPL)_[A-Za-z]\w+\b(?!\.)"),
     ("source file", r"\b[a-z]+_?[a-z]+\d?\.[ch]\b|linuxdoom|Chocolate"),
     ("source constant", r"\b(?:MF|MT|ML|MTF|SPR|S|ANG|FRAC|GS|GA|PST|CF|BT|DI|SIL|KEY|WIF?|NUM|MAX|BASE)_?[A-Z][A-Z0-9_]{2,}\b|\b(?:sfx|mus|wp|am|pw|it|sk|exe|ga|ev|ps)_[a-z]\w*\b"),
@@ -15,7 +15,8 @@ RULES = [
 total = 0
 for f in files:
     counts, shown = {}, []
-    for n, line in enumerate(open(f, encoding="utf-8"), 1):
+    text = re.sub(r"(?ms)^```text\n.*?^```$", lambda m: "\n" * m[0].count("\n"), open(f, encoding="utf-8").read())   # sample output is fine
+    for n, line in enumerate(text.split("\n"), 1):
         for name, rx in RULES:
             m = re.search(rx, line.rstrip("\n"))
             if m:

@@ -1,154 +1,108 @@
-# 14 — Per-tic state hash (conformance instrumentation)
+# 14 — State check and command line
 
-Every implementation built from this spec **must** be able to emit a hash of the game
-state after every tic. Hashes from different implementations (and from the instrumented
-reference port, see chapter 13) are compared tic by tic: the first differing tic and the
-first differing **section** locate a desync to one subsystem. Hashing never changes game
-state and never calls `P_Random`.
+Every build must be able to write a checksum of the whole game state after every tic. Comparing two such files
+shows the first tic at which two builds differ, and the section tells in which part of the game. Taking the checksum never
+changes the game and makes no draw.
 
-The definition uses only 32-bit unsigned arithmetic so it is identical in Rust, WAT,
-WGSL, Forth or C.
+## 1. Checksum
 
-## Hash function: FNV-1a, 32-bit, over little-endian bytes
+It is the 32-bit FNV-1a checksum. It starts at `0x811C9DC5`. For every byte: combine the checksum with the byte by exclusive
+or, then multiply by `0x01000193`, keeping 32 bits.
 
-```
-FNV_OFFSET = 0x811C9DC5, FNV_PRIME = 0x01000193   (all math mod 2^32)
+Every value below is written as a 32-bit number, lowest byte first. Yes is 1 and no is 0. Angles keep their 32 bits.
 
-h_new()            -> 0x811C9DC5
-h_byte(h, b)       -> (h XOR b) * 0x01000193            (wrapping u32 multiply)
-h_i32(h, v)        -> feed the 4 bytes of v as two's-complement little-endian, low byte first
-h_bool(h, v)       -> h_i32(h, v ? 1 : 0)
-```
+- **State**: its number in `states.json`. An empty weapon or flash picture is −1.
+- **Object number**: objects are numbered 0, 1, 2 … in order of creation, counting only those that still exist. A reference to
+  no object, or to one that was removed, is −1.
+- **Sector, flat, texture**: their numbers from chapter 03. Texture 0 means none.
 
-Every value below is fed with `h_i32` (sign-extended to 32 bits if narrower), in exactly
-the listed order. "idx(p)" of a pointer to an mobj means the 0-based position of that
-mobj in the **mobj enumeration** (below), or −1 if the pointer is null or points at a
-removed mobj. A state reference is its index in `states.json`; a removed/none psprite
-state is −1.
+## 2. When
 
-## When a hash is taken
+After each complete tic at the end of which a level is being played. Intermission, finale and title screens give no line.
+The level clock has already been raised.
 
-After each complete call of `G_Ticker` **during which `gamestate == GS_LEVEL` held at the
-end of the call**. Tics in intermission, finale or demo screens produce no line. The
-record is taken after `P_Ticker` has run (so `leveltime` has already been incremented).
+## 3. Sections
 
-## Mobj enumeration
+Each section has its own checksum, started anew. Values follow in exactly this order.
 
-Walk `thinkercap` from `thinkercap.next` to the end. A thinker counts if its function is
-`P_MobjThinker` (removed thinkers, whose function is the "−1" marker, are skipped even if
-still linked). Index them 0, 1, 2, … in walk order. This order is part of the original's
-behavior (chapter 04), so a conforming engine reproduces it exactly.
+**R — random:** the position in the game random sequence, 0 to 255.
 
-## Sections
+**P — players.** For each of the four player numbers: whether the player is in the game. If so:
 
-Each section has its own hash, started fresh with `h_new()`.
+1. life (0 alive, 1 dead, 2 waiting to be reborn), number of the body, body x, y, z, body angle, body momentum x, y, z
+2. eye height in the level, eye height above the feet, change of eye height, bob
+3. health, armor points, armor class
+4. carried weapon, next weapon (10 for none)
+5. ammo: bullets, shells, cells, rockets; then the four maximums in the same order
+6. for each of the 9 weapons whether it is owned
+7. for each of the 6 keys whether it is owned: blue, yellow, red card; blue, yellow, red skull
+8. the 6 powers: invulnerability, berserk, partial invisibility, radiation suit, computer map, light visor
+9. whether the player has a backpack
+10. kills, items, secrets
+11. red flash counter, pickup flash counter, extra light, fixed light table
+12. shots fired without a pause, fire button held, use button held
+13. cheats (1 walk through walls, 2 cannot be hurt, 4 no momentum; added up), number of the attacker
+14. weapon picture: state, remaining duration, x, y; then the same for the flash picture
 
-### R — random state
-`h_i32(prndindex)` (0..255). (Also printed raw.)
+**M — objects.** The count, then for every object in order of creation: type, x, y, z, angle, momentum x, y, z, floor below, ceiling
+above, radius, height, health, state, remaining duration, sprite number, picture (with full brightness as 32768 added), flags, walking direction, step count,
+reaction time, loyalty, next player, number of the target, number of the second target, player number (−1 if it isn't a player's body).
 
-### P — players
-For `i` in 0..3: `h_bool(playeringame[i])`; if in game:
-`playerstate, idx(mo), mo.x, mo.y, mo.z, mo.angle (as u32 bits), mo.momx, mo.momy, mo.momz,
-viewz, viewheight, deltaviewheight, bob, health, armorpoints, armortype, readyweapon,
-pendingweapon, ammo[0..3], maxammo[0..3], weaponowned[0..8], cards[0..5], powers[0..5],
-backpack, killcount, itemcount, secretcount, damagecount, bonuscount, extralight,
-fixedcolormap, refire, attackdown, usedown, cheats, idx(attacker),
-psprites[0].state, psprites[0].tics, psprites[0].sx, psprites[0].sy,
-psprites[1].state, psprites[1].tics, psprites[1].sx, psprites[1].sy`.
+**S — sectors.** For every sector in map order: floor height, ceiling height, light, sector special, tag, floor flat, ceiling flat,
+whether a floor, ceiling, door or lift mover is attached to it, noise value (chapter 06 §1), number of the object it heard.
 
-### M — mobjs
-`h_i32(count)` then, for every mobj in enumeration order:
-`type, x, y, z, angle, momx, momy, momz, floorz, ceilingz, radius, height, health,
-state, tics, sprite, frame, flags, movedir, movecount, reactiontime, threshold,
-lastlook, idx(target), idx(tracer), player index (0..3, or −1)`.
+**L — lines.** For every line in map order: line special, line flags without 256 (the mark "seen on the map" depends on
+drawing). Then for every side in map order: x offset, y offset, upper, lower, middle texture.
 
-### S — sectors
-For every sector in map order:
-`floorheight, ceilingheight, lightlevel, special, tag, floorpic, ceilingpic,
-specialdata != null (as bool), soundtraversed, idx(soundtarget)`.
-`floorpic`/`ceilingpic` are flat numbers as defined in chapter 03 (index from `F_START`).
+**T — movers.** For every mover in order of creation, its kind and these values. Paused lifts and ceilings are included. The
+numbers for types, directions and phases are in chapter 08.
 
-### L — lines and sides
-For every line in map order: `special, flags & ~0x100` (the `ML_MAPPED` bit is
-cleared before hashing: the renderer sets it when a wall is drawn, so it depends on
-whether frames are drawn and must not affect the hash). Then for every side in map order:
-`textureoffset, rowoffset, toptexture, bottomtexture, midtexture` (texture numbers per
-chapter 03; 0 = none).
-
-### T — special thinkers
-Walk the thinker list again, same order, skipping mobjs and removed thinkers. A plat or
-ceiling that is in stasis (its thinker function temporarily null, see chapter 08) is
-still in the list and **is** hashed. For each, `kind` then its fields in exactly this
-order (`sector` = sector index; enums and booleans as their integer value):
-
-| kind | thinker | fields after `kind` |
+| Kind | Mover | Values |
 |---|---|---|
-| 1 | vldoor | type, sector, topheight, speed, direction, topwait, topcountdown |
-| 2 | floormove | type, crush, sector, direction, newspecial, texture, floordestheight, speed |
-| 3 | ceiling | type, sector, bottomheight, topheight, speed, crush, direction, tag, olddirection |
-| 4 | plat | sector, speed, low, high, wait, count, status, oldstatus, crush, tag, type |
-| 5 | lightflash | sector, count, maxlight, minlight, maxtime, mintime |
-| 6 | strobe | sector, count, minlight, maxlight, darktime, brighttime |
-| 7 | glow | sector, minlight, maxlight, direction |
-| 8 | fireflicker | sector, count, maxlight, minlight |
+| 1 | door | type, sector, top height, speed, direction, wait, remaining wait |
+| 2 | floor | type, crushing, sector, direction, new special, new flat, goal height, speed |
+| 3 | ceiling | type, sector, bottom height, top height, speed, crushing, direction, tag, direction before the pause |
+| 4 | lift | sector, speed, low, high, wait, count, phase, phase before the pause, crushing, tag, type |
+| 5 | broken light | sector, count, bright, dark, longest bright time, longest dark time |
+| 6 | strobe | sector, count, dark, bright, dark time, bright time |
+| 7 | glow | sector, dark, bright, direction |
+| 8 | fire flicker | sector, count, bright, dark |
 
-Plus, at the end: `h_i32(numspechit)`.
+After the last mover comes the count of touched lines (chapter 05).
 
-### ALL
-`h_new()` fed with `leveltime, gametic, gameepisode, gamemap` then the six section hashes
-in the order R, P, M, S, L, T.
+**ALL:** level clock, game clock, episode, map, and the checksums of R, P, M, S, L and T.
 
-## Output format
+## 4. Output
 
-One ASCII line per hashed tic, `\n`-terminated, lower-case hex, 8 digits:
+One line per tic, ended by a line feed, with lower-case hexadecimal numbers. P, M, S, L, T and ALL have eight digits; R is the plain
+position in two digits.
 
+```text
+1204 E1M1 1205 R=3f P=0a1b2c3d M=… S=… L=… T=… ALL=…
 ```
-<gametic> E<ep>M<map> <leveltime> R=<2 hex digits, raw prndindex> P=<8> M=<8> S=<8> L=<8> T=<8> ALL=<8>
-```
 
-`<gametic>` is the value before this tic's increment: the first line of a demo has gametic 0 and
-leveltime 1.
+The first number is the game clock before this tic: a recording starts at 0. Then come episode and map, and the level clock, which starts at 1.
 
-Example shape: `1204 E1M1 1205 R=3f P=0a1b2c3d M=... S=... L=... T=... ALL=...`
-
-## Command-line interface every implementation must offer
+## 5. Command line
 
 | Option | Meaning |
 |---|---|
-| `-iwad <file>` | the IWAD |
-| `-playdemo <lump-or-file>` | play a demo, then exit |
-| `-nodraw` | skip rendering and audio (headless; must not change game state) |
-| `-statehash <file>` | write one line per hashed tic as above |
-| `-statedump <tic>` | additionally write, for that gametic, every field above as JSON (`{"P":[...],"M":[...],...}` with field names as listed) to `<file>.<tic>.json`, for field-level diffing |
-| `-maxtics <n>` | stop after n tics (benchmark time limits) |
+| `-iwad <file>` | the game file |
+| `-playdemo <lump or file>` | play a recording, then exit |
+| `-nodraw` | no picture and no sound; the game stays the same |
+| `-statehash <file>` | write the lines of section 4 |
+| `-statedump <tic>` | also write all values of section 3 for that game clock as JSON to `<file>.<tic>.json`, for finding differences |
+| `-maxtics <n>` | stop after *n* tics |
+| `-framedump <tic> <file>` | write the picture that belongs to that line: 64000 bytes of palette numbers, 320 × 200, row by row from the top, then the 768 bytes (red, green, blue) of the palette shown. Gamma level 0, and the lowest two bits of each color value are 0 |
+| `-videoout <file>` | write the picture of every tic as 24-bit RGB, 320 × 200, one after the other. During a screen melt, only the last picture of the tic |
+| `-screenblocks <n>`, `-detail <0 or 1>` | view size and low detail. Default: 9, and 0 for high detail |
 
-## Scoring (used by the benchmark's scorer)
+A picture belongs to a tic if it is shown after that tic and before the next. Pictures are written only while a level is played.
+The very first tic of a recording is never shown, so *n* lines give *n* − 1 pictures. If the level restarts later, its first tic
+**is** shown. The lines must be the same with and without pictures.
 
-For a demo with reference hash file `ref` and candidate `cand`:
-**sync tics** = number of leading lines identical in both; **synced** = all lines identical
-and the same count. A desync is reported as the first differing line plus the first
-differing section letter (R, then P, M, S, L, T order), which names the chapter to
-inspect: R → 02/all RNG sites, P → 04/07, M → 04/05/06/07, S/T → 08, L → 08.
+## 6. Score
 
-## Frame output (rendering tests and videos)
-
-| Option | Meaning |
-|---|---|
-| `-framedump <tic> <file>` | write the frame belonging to hash line `<tic>` (gametic as printed) as 64000 bytes of 320×200 palette indices (row-major) followed by the 768-byte RGB palette in effect for that frame (after gamma level 0 and `& 0xFC` per channel, as the VGA did) |
-| `-videoout <file>` | write raw RGB24 frames, 320×200, **exactly one per hashed tic**, in tic order: for each tic, the last frame displayed after that tic ran (during a screen melt several frames are shown per tic; only the last one counts). Encode with `ffmpeg -f rawvideo -pix_fmt rgb24 -s 320x200 -r 35 -i <file> -vf scale=1280:960:flags=neighbor -c:v libx264 -pix_fmt yuv420p out.mp4` |
-
-Frame view size: the reference frames use the built-in defaults `screenblocks 9` and
-high detail (`detaillevel 0`). Offer optional overrides `-screenblocks N` and `-detail 0|1`.
-Frames are written only while `gamestate == GS_LEVEL` (no frames for intermission, finale
-or title screens).
-
-The first tic of a demo (hash line gametic 0) is **never displayed** in the original: the first
-frame appears only after the second tic. Write no frame for it, so a demo with N hash lines yields
-N−1 frames. A level that restarts later in the demo (the player died and respawns) **does** show its
-first tic.
-
-A frame "belongs" to tic T when it is displayed after the tic with hash line gametic T has
-run and before the next tic runs. Rendering must never change game state: the hash file
-of a run with rendering must be identical to one with `-nodraw`.
-
-The reference implementation used for scoring supports both options.
+**Tics in step** is the number of identical lines from the start. A recording is **in step** if all lines and their
+number are the same. The first differing section shows where to look: R chapter 02 and every rule with draws; P chapters 04 and 07; M chapters
+04 to 07; S, L and T chapter 08.

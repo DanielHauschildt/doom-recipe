@@ -1,344 +1,276 @@
 {
- "_license": "Extracted from id Software's DOOM source (linuxdoom-1.10), GPLv2. Values are exact; do not edit by hand.",
+ "_license": "Values derived from id Software's GPL release of DOOM, GPLv2. Labels are our own. Values are exact; do not edit by hand.",
  "data": [
   {
-   "index": 0,
-   "enum": "mus_None",
+   "music": 0,
    "name": "0"
   },
   {
-   "index": 1,
-   "enum": "mus_e1m1",
+   "music": 1,
    "name": "e1m1"
   },
   {
-   "index": 2,
-   "enum": "mus_e1m2",
+   "music": 2,
    "name": "e1m2"
   },
   {
-   "index": 3,
-   "enum": "mus_e1m3",
+   "music": 3,
    "name": "e1m3"
   },
   {
-   "index": 4,
-   "enum": "mus_e1m4",
+   "music": 4,
    "name": "e1m4"
   },
   {
-   "index": 5,
-   "enum": "mus_e1m5",
+   "music": 5,
    "name": "e1m5"
   },
   {
-   "index": 6,
-   "enum": "mus_e1m6",
+   "music": 6,
    "name": "e1m6"
   },
   {
-   "index": 7,
-   "enum": "mus_e1m7",
+   "music": 7,
    "name": "e1m7"
   },
   {
-   "index": 8,
-   "enum": "mus_e1m8",
+   "music": 8,
    "name": "e1m8"
   },
   {
-   "index": 9,
-   "enum": "mus_e1m9",
+   "music": 9,
    "name": "e1m9"
   },
   {
-   "index": 10,
-   "enum": "mus_e2m1",
+   "music": 10,
    "name": "e2m1"
   },
   {
-   "index": 11,
-   "enum": "mus_e2m2",
+   "music": 11,
    "name": "e2m2"
   },
   {
-   "index": 12,
-   "enum": "mus_e2m3",
+   "music": 12,
    "name": "e2m3"
   },
   {
-   "index": 13,
-   "enum": "mus_e2m4",
+   "music": 13,
    "name": "e2m4"
   },
   {
-   "index": 14,
-   "enum": "mus_e2m5",
+   "music": 14,
    "name": "e2m5"
   },
   {
-   "index": 15,
-   "enum": "mus_e2m6",
+   "music": 15,
    "name": "e2m6"
   },
   {
-   "index": 16,
-   "enum": "mus_e2m7",
+   "music": 16,
    "name": "e2m7"
   },
   {
-   "index": 17,
-   "enum": "mus_e2m8",
+   "music": 17,
    "name": "e2m8"
   },
   {
-   "index": 18,
-   "enum": "mus_e2m9",
+   "music": 18,
    "name": "e2m9"
   },
   {
-   "index": 19,
-   "enum": "mus_e3m1",
+   "music": 19,
    "name": "e3m1"
   },
   {
-   "index": 20,
-   "enum": "mus_e3m2",
+   "music": 20,
    "name": "e3m2"
   },
   {
-   "index": 21,
-   "enum": "mus_e3m3",
+   "music": 21,
    "name": "e3m3"
   },
   {
-   "index": 22,
-   "enum": "mus_e3m4",
+   "music": 22,
    "name": "e3m4"
   },
   {
-   "index": 23,
-   "enum": "mus_e3m5",
+   "music": 23,
    "name": "e3m5"
   },
   {
-   "index": 24,
-   "enum": "mus_e3m6",
+   "music": 24,
    "name": "e3m6"
   },
   {
-   "index": 25,
-   "enum": "mus_e3m7",
+   "music": 25,
    "name": "e3m7"
   },
   {
-   "index": 26,
-   "enum": "mus_e3m8",
+   "music": 26,
    "name": "e3m8"
   },
   {
-   "index": 27,
-   "enum": "mus_e3m9",
+   "music": 27,
    "name": "e3m9"
   },
   {
-   "index": 28,
-   "enum": "mus_inter",
+   "music": 28,
    "name": "inter"
   },
   {
-   "index": 29,
-   "enum": "mus_intro",
+   "music": 29,
    "name": "intro"
   },
   {
-   "index": 30,
-   "enum": "mus_bunny",
+   "music": 30,
    "name": "bunny"
   },
   {
-   "index": 31,
-   "enum": "mus_victor",
+   "music": 31,
    "name": "victor"
   },
   {
-   "index": 32,
-   "enum": "mus_introa",
+   "music": 32,
    "name": "introa"
   },
   {
-   "index": 33,
-   "enum": "mus_runnin",
+   "music": 33,
    "name": "runnin"
   },
   {
-   "index": 34,
-   "enum": "mus_stalks",
+   "music": 34,
    "name": "stalks"
   },
   {
-   "index": 35,
-   "enum": "mus_countd",
+   "music": 35,
    "name": "countd"
   },
   {
-   "index": 36,
-   "enum": "mus_betwee",
+   "music": 36,
    "name": "betwee"
   },
   {
-   "index": 37,
-   "enum": "mus_doom",
+   "music": 37,
    "name": "doom"
   },
   {
-   "index": 38,
-   "enum": "mus_the_da",
+   "music": 38,
    "name": "the_da"
   },
   {
-   "index": 39,
-   "enum": "mus_shawn",
+   "music": 39,
    "name": "shawn"
   },
   {
-   "index": 40,
-   "enum": "mus_ddtblu",
+   "music": 40,
    "name": "ddtblu"
   },
   {
-   "index": 41,
-   "enum": "mus_in_cit",
+   "music": 41,
    "name": "in_cit"
   },
   {
-   "index": 42,
-   "enum": "mus_dead",
+   "music": 42,
    "name": "dead"
   },
   {
-   "index": 43,
-   "enum": "mus_stlks2",
+   "music": 43,
    "name": "stlks2"
   },
   {
-   "index": 44,
-   "enum": "mus_theda2",
+   "music": 44,
    "name": "theda2"
   },
   {
-   "index": 45,
-   "enum": "mus_doom2",
+   "music": 45,
    "name": "doom2"
   },
   {
-   "index": 46,
-   "enum": "mus_ddtbl2",
+   "music": 46,
    "name": "ddtbl2"
   },
   {
-   "index": 47,
-   "enum": "mus_runni2",
+   "music": 47,
    "name": "runni2"
   },
   {
-   "index": 48,
-   "enum": "mus_dead2",
+   "music": 48,
    "name": "dead2"
   },
   {
-   "index": 49,
-   "enum": "mus_stlks3",
+   "music": 49,
    "name": "stlks3"
   },
   {
-   "index": 50,
-   "enum": "mus_romero",
+   "music": 50,
    "name": "romero"
   },
   {
-   "index": 51,
-   "enum": "mus_shawn2",
+   "music": 51,
    "name": "shawn2"
   },
   {
-   "index": 52,
-   "enum": "mus_messag",
+   "music": 52,
    "name": "messag"
   },
   {
-   "index": 53,
-   "enum": "mus_count2",
+   "music": 53,
    "name": "count2"
   },
   {
-   "index": 54,
-   "enum": "mus_ddtbl3",
+   "music": 54,
    "name": "ddtbl3"
   },
   {
-   "index": 55,
-   "enum": "mus_ampie",
+   "music": 55,
    "name": "ampie"
   },
   {
-   "index": 56,
-   "enum": "mus_theda3",
+   "music": 56,
    "name": "theda3"
   },
   {
-   "index": 57,
-   "enum": "mus_adrian",
+   "music": 57,
    "name": "adrian"
   },
   {
-   "index": 58,
-   "enum": "mus_messg2",
+   "music": 58,
    "name": "messg2"
   },
   {
-   "index": 59,
-   "enum": "mus_romer2",
+   "music": 59,
    "name": "romer2"
   },
   {
-   "index": 60,
-   "enum": "mus_tense",
+   "music": 60,
    "name": "tense"
   },
   {
-   "index": 61,
-   "enum": "mus_shawn3",
+   "music": 61,
    "name": "shawn3"
   },
   {
-   "index": 62,
-   "enum": "mus_openin",
+   "music": 62,
    "name": "openin"
   },
   {
-   "index": 63,
-   "enum": "mus_evil",
+   "music": 63,
    "name": "evil"
   },
   {
-   "index": 64,
-   "enum": "mus_ultima",
+   "music": 64,
    "name": "ultima"
   },
   {
-   "index": 65,
-   "enum": "mus_read_m",
+   "music": 65,
    "name": "read_m"
   },
   {
-   "index": 66,
-   "enum": "mus_dm2ttl",
+   "music": 66,
    "name": "dm2ttl"
   },
   {
-   "index": 67,
-   "enum": "mus_dm2int",
+   "music": 67,
    "name": "dm2int"
   }
  ]
