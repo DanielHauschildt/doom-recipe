@@ -1,101 +1,84 @@
-# 13 — Conformance: target, decisions, tests, build order
+# 13 — Target, tests and order of work
 
-## 13.1 Target behavior
+## 13.1 What exactly is the target
 
-The target is **DOS Doom v1.9 as emulated by Chocolate Doom** (GPLv2), not linuxdoom-1.10
-where the two differ. The other chapters were written from linuxdoom-1.10 and mark known
-differences `[DOS≠linux]`; where a chapter and this list disagree, **this list wins**.
-Every item marked ✔ was checked against Chocolate Doom's source.
+The target is **DOS Doom version 1.9**, with all its mistakes. For the two Freedoom files this means:
 
-| # | Topic | Rule | Sync? | |
+| Game file | Behaves as |
+|---|---|
+| `freedoom1.wad` | The Ultimate Doom |
+| `freedoom2.wad` | Doom II version 1.9 |
+
+Chapter 16 says how the version is chosen and what other versions do differently. The reference that
+results are compared with is a port of the original that reproduces this version, and its patches for Freedoom (chapter 15).
+Where the DOS version reads memory that has no defined contents, the reference's behavior counts.
+
+## 13.2 Decisions
+
+In these points descriptions and ports of Doom often differ. The right column names the chapter with the full
+rule. "Game" means that the rule changes the game state, "rare" that it does so only on unusual maps, and "output" that it
+changes only picture or sound.
+
+| # | Topic | Rule | Affects | Chapter |
 |---|---|---|---|---|
-| 1 | Demo version | Accept exactly the version byte(s) of the emulated executable (109 for v1.9 and Ultimate; see chapter 16 §16.2); any other is fatal | yes | ✔ |
-| 2 | `P_Random() - P_Random()` | Left call first (spread, fuzz, blood). Confirmed by reference demo sync | yes | ✔ |
-| 3 | FixedDiv | 64-bit integer division truncating toward zero is bit-identical to the original's double path (proof: \|a\|·2^16 < 2^53; 3 M random + boundary cases, 0 mismatches); overflow guard as chapter 02 | yes | ✔ |
-| 4 | Spechit overflow | Emulate as chapter 05 Quirk 6 (entries 9–14, base `0x01C09C98`, `+ line_index * 0x3E`) | yes | ✔ |
-| 5 | Intercepts overflow | Emulate as chapter 05 Quirk 7 (22-region table) | yes | ✔ |
-| 6 | `P_RadiusAttack` | Search radius is `damage << 16` (the `+MAXRADIUS` overflows away) | yes | ✔ |
-| 7 | Every `P_SpawnMobj` | consumes one `P_Random` for `lastlook` | yes | ✔ |
-| 8 | `P_DamageMobj` | always sets `target.reactiontime := 0` | yes | ✔ |
-| 9 | `P_FindNextHighestFloor` | Collect heights of neighbours higher than current into a list. When the list already holds 21 entries and another is found, set the running comparison height to that floor (stack overwrite emulation) and still append; a 23rd entry is a fatal error ("more than 22 adjoining sectors"). Result = minimum of the list; if the list is empty return `currentheight` (v1.9) | yes | ✔ |
-| 10 | Switch list | episode limit 1 for shareware, **2 for registered and retail (Ultimate)**, 3 for commercial | no | ✔ |
-| 11 | Doom II sky | Set only in `G_InitNew` (SKY1 < MAP12, SKY2 < MAP21, else SKY3); **not** changed on level change — "sky never changes" bug — except after loading a save | no | ✔ |
-| 12 | `idclev` in Doom II | episode := 1 (linuxdoom used 0 and rejected every map) | no | ✔ |
-| 13 | Sound pitch shifting | **off** (v1.9 has none); still consume the `M_Random` calls exactly as chapter 11 lists | no | ✔ |
-| 14 | DMX sound lumps | reject if length ≤ 48 or > lump−8; skip 16 bytes at each end (chapter 11) | no | ✔ |
-| 15 | MUS → MIDI | controller map 0,1,7,10,11,91,93,64,67 and system events 120,123,126,127,121 (chapter 11) | no | ✔ |
-| 16 | Renderer flats | packed 6.10 span stepping (chapter 09) | no | ✔ |
-| 17 | Low-detail fuzz | reads both pixels of the pair | no | ✔ |
-| 18 | Intermission animations | drawn (linuxdoom's `if (commercial)` test is wrong) | no | |
-| 19 | `french` tests | English behavior | no | |
-| 20 | IWAD `DEHACKED` | apply (chapter 15); required for Freedoom demos | yes | ✔ |
-| 21 | Save files | layout as chapter 12; after loading, `tracer` := null | no | |
-| 22 | Short REJECT lump | missing bytes read as 0 (documented divergence; affects only odd PWADs) | rare | |
-| 23 | Donut on a one-sided ring line | undefined in the original; treat the missing sector as "no donut" (do nothing) | rare | |
-| 24 | MAP30 after loading a save | brain-target list is not saved; spitting with 0 targets: do nothing (the original divides by zero) | rare | |
-| 25 | Thinker fields the original leaves unset | zero, **except** stair steps (`EV_BuildStairs`): `crush = 10` (emulates the original's uninitialized value: not false, not true), `type = 0` | yes | ✔ |
-| 26 | Game version | Behavior depends on the emulated executable (freedoom1 → Ultimate, freedoom2 → v1.9); chapter 16 lists every branch and its §16.8 corrections override chapters 01–12 | yes | ✔ |
-| 27 | `numspechit` after `P_TryMove` | C post-decrement loop: ends at −1 (hashed in chapter 14) | yes | ✔ |
-| 28 | Sound distance | `S_CLOSE_DIST = 200`, `S_ATTENUATOR = 1000` (linuxdoom: 160/1040); decides which sounds consume `M_Random` (chapter 11 §11.4) | no (face in frames) | ✔ |
-| 29 | Button return sound | origin is the address of the slot's `soundorg` field, i.e. ≈ map (0,0) (chapter 08 §12.4) | no (face in frames) | ✔ |
-| 30 | `R_ScaleFromGlobalAngle` | `anglea`/`angleb` are unsigned: logical `>> 19` (chapter 09 §6.4) | no | ✔ |
-| 31 | Status bar | incremental drawing with STBAR-only erase source; `STFB` chosen at startup (= `STFB0` in demo playback) (chapter 10) | no | ✔ |
-| 32 | Lines past a sector's list (`lowerAndChange`) | read the following sectors' entries of the shared line buffer (chapter 08 §8.2) | rare | ✔ |
+| 1 | Version of a recording | only the version number of the emulated version is accepted: 109 for version 1.9 and Ultimate Doom. Any other is a fatal error | game | 12, 16 |
+| 2 | Difference of two draws | the first draw minus the second | game | 02 |
+| 3 | Fixed-point division | exact in 64 bits, cut off toward zero, with the overflow rule of chapter 02 | game | 02 |
+| 4 | More than 8 touched lines | all are kept and handled. From the 9th on, storing one also overwrites other values: the 9th to 12th one side of the moving object's square, the 13th the crushing mark, the 14th the "doesn't fit" mark. The value written is `0x01C09C98` plus the line's number times 62 | rare | 05 |
+| 5 | More than 128 crossings on one trace | all are kept and handled. From the 131st on they also overwrite other values, by the table in chapter 05 | rare | 05 |
+| 6 | Blast | the blocks searched for victims reach exactly as many units from the center as the blast's damage, without a margin for the victims' size | game | 05 |
+| 7 | Creating any object | makes one draw, for the next player | game | 04 |
+| 8 | Damage that doesn't kill | always sets the victim's reaction time to 0 | game | 07 |
+| 9 | Next higher floor | go through the sector's lines in order and note every neighbor floor that is higher than the comparison height, which is the starting height. The 22nd floor noted also becomes the new comparison height. A 23rd is a fatal error. The result is the lowest floor noted, or the starting height if there is none | game | 08 |
+| 10 | Switch textures | shareware uses those of group 1, registered and Ultimate Doom groups 1 and 2, Doom II all three | output | 08 |
+| 11 | Sky in Doom II | chosen only when a new game starts or a saved game is loaded: sky 1 below MAP12, sky 2 below MAP21, otherwise sky 3. Walking on to the next level **doesn't** change it. An original mistake that must be kept | output | 01, 09 |
+| 12 | Level cheat in Doom II | starts the level as episode 0, which version 1.9 turns into 1 (chapter 16 §16.5.17). The level is accepted | game | 01 |
+| 13 | Pitch of sounds | never varied. The display draws for it still happen | output | 11 |
+| 14 | Sound lumps | rejected if their stated length is 48 or less, or more than the lump's size minus 8. The first and last 16 samples aren't played | output | 11 |
+| 15 | Music controllers | for output as MIDI, controllers 1 to 9 become MIDI controllers 32, 1, 7, 10, 11, 91, 93, 64, 67. Controller 0 changes the instrument. System events 10 to 14 become 120, 123, 126, 127, 121 | output | 11 |
+| 16 | Floors and ceilings | texture steps have 6 bits for whole texels and 10 bits for the fraction | output | 09 |
+| 17 | Shadow effect in low detail | reads and writes both pixels of a pair | output | 09 |
+| 18 | Animations on the intermission map | are shown | output | 10 |
+| 19 | Language | English | output | 10 |
+| 20 | Patch inside a Freedoom file | applied. Without it the recordings run out of step | game | 15 |
+| 21 | Saved games | laid out as in chapter 12. After loading, no object has a second target | game | 12 |
+| 22 | Sight table (REJECT) that is too short | the missing bytes are read as these 32-bit numbers, lowest byte first: 24 plus 4 times the length of all sector line lists together (a line counts once for each different sector it borders), then 0, 50 and `0x1D4A11`. All further bytes are 0 | rare | 03, 05 |
+| 23 | Donut with a one-sided line | if the first line of the tagged sector has no second sector, the rule ends there, also for the remaining tagged sectors, but counts as activated. If the line of the ring that would give height and flat is one-sided, height 0 and flat number 22 are used | rare | 08 |
+| 24 | Icon of Sin without target spots, possible after loading a saved game | the spitter does nothing. The original crashes. No recording can get there | rare | 06 |
+| 25 | Values of a mover that no rule sets | 0. The exception is the crushing value of a stair step, which is **10** (rule 26) | game | 08 |
+| 26 | Rising stairs | a step has type 0 and crushing value 10. Whatever blocks it is hurt as by a crusher (10 damage and blood when the level clock is divisible by 4), but unlike a crusher the step goes back to its height before the tic, and tries again in the next. Going back checks the sector again, which can hurt again. A step blocked in its last move also goes back and then **stops for good**, below its goal | game | 08 |
+| 27 | Count of touched lines | after a successful move of an object that is neither teleporting nor without clipping, the count is −1, also if a crossed line teleported it. It is −1 too after a blocked monster has tried to use the lines (chapter 06 §4.1). A failed move leaves the count as the position check left it. The state check reads it | game | 05, 06 |
+| 28 | Distance of sounds | full volume below 200 units, then falling over the next 1000 units to silence. This decides which sounds make display draws, and so which face the status bar shows | output | 11 |
+| 29 | Switch returning | its sound comes from about x 0, y 0 of the map, not from the switch | output | 08, 11 |
+| 30 | Wall scale | the two angles in its formula are unsigned | output | 09 |
+| 31 | Status bar | only what changed is drawn. What is erased is restored from the empty bar. The background behind the face is chosen when the program starts; during a recording it is the one of player 0 | output | 10 |
+| 32 | Floor that takes over a neighbor's flat and special | while looking for the neighbor, the line number can run past the end of a sector's line list. It then goes on in the lists of the following sectors, which are stored one after another | rare | 08 |
 
-## 13.2 Acceptance tests
+## 13.3 Order of work
 
-1. **Unit tables** — `data/*.json` load; `finecosine[0] == finesine[2048]`; `rndtable[0..3] == 0, 8, 109, 220`.
-2. **DEHACKED** — chapter 15 verification.
-3. **Demo sync (primary)** — for each IWAD and each `DEMO1..DEMO4` lump:
-   `engine -iwad <wad> -playdemo DEMOn -nodraw -statehash out.txt`. The scorer compares
-   `out.txt` with its own reference hash files (they, the reference frames and the
-   reference port exist only on the scorer's side; an implementer does not get them).
-   Pass = identical.
-4. **Frames** — palette-index frame dumps (chapter 14 "Frame output": `-framedump <tic>`
-   writes 64000 bytes, 320×200 palette indices, plus the 768-byte palette in effect; and
-   `-videoout`) compared with the reference. **Acceptance:** every demo hash-synced (test 3)
-   and, per demo, **≥ 98 % of its frames pixel-identical** to the reference. Known,
-   accepted divergences:
-   - Reads past the end of a composite texture block (chapter 09 §3.1): the reference
-     reads zone-heap memory that depends on allocation history; chapter 09 gives a
-     deterministic approximation. Affected frames differ in a few pixels of short
-     composite textures (e.g. 16-high step textures).
-   - Open (cause not found): single-column texel differences on distant walls in
-     a few frames. Chapter
-     09 §8.2–8.3 and §12.1 were re-checked against the original (`texturecolumn`,
-     `rw_offset`, `R_PointToDist`, `R_ScaleFromGlobalAngle`, `xtoviewangle`, column
-     drawer) without finding a difference.
-5. **Hand checks** — menus, status bar, automap, intermission, finale, sound against the
-   chapters' own Verification sections.
+A suggestion. Keep the program running at all times, and test after each step.
 
-## 13.3 Build order for an implementing agent
+1. Read chapter 00, then 02 and 03: numbers, tables, random sequences, game files, maps. Test 1.
+2. Chapter 15, then 04 and 05: patches, objects, states, movement, collision, sight. Test 2.
+3. Chapters 06, 07 and 08: monsters, weapons, sectors. With them the tics of chapter 01, the playback of chapter 12
+   and the state check of chapter 14, without picture. Test 3. Without the reference you can still check that every recording plays to its
+   end without an error and that the player does sensible things in it: fights, opens doors, reaches the exit.
+4. Chapters 09, 10 and 11: the 3D picture, everything drawn over it, sound. With them the picture output of chapter 14. Tests 4 and 5.
+5. Playing: window, keyboard, mouse, sound output, saved games.
 
-1. Read 00, then 02 and 03. Implement fixed-point math, tables, RNG, WAD reading, map
-   loading. Test 1.
-2. 15 (DEHACKED), then 04 + 05 (thinkers, mobjs, movement, collision, sight).
-3. 06, 07, 08 (monsters, weapons, specials). Implement 01's main loop and 12's demo
-   playback headless, plus 14's `-statehash` and `-statedump`. Without reference hashes,
-   check that every demo plays to its end without errors, and that the player survives/exits as the demo intends; the scorer
-   runs the hash comparison.
-4. 09 (renderer), 10 (UI), 11 (sound), plus 14's frame output. Test 5.
-5. Interactive play: window, keyboard/mouse, sound output.
+If a recording falls out of step, find the rule that was broken. Don't change game behavior without a rule that asks for it. If a
+rule seems wrong or unclear, write down the chapter, the tic and what you did instead.
 
-Always keep the engine runnable; commit after each step. Never change game-logic code to
-"fix" a desync without a spec reference for the change — if the spec is wrong or
-unclear, record it in your own notes with the tic, section and fix.
+## 13.4 Tests
 
-## 13.4 Target-language notes
+1. **Tables.** All files in `../data/` load. The first four random values are 0, 8, 109, 220. The cosine of index 0
+   is sine entry 2048, raw 65535.
+2. **Patches.** The checks of chapter 15.
+3. **Recordings**, the main test. Play each of `DEMO1` to `DEMO4` of each game file with `-nodraw` and `-statehash` (chapter 14).
+   It is passed if every recording is **in step** with the reference: all lines are the same, and their number too.
+4. **Pictures.** Write the pictures of each recording (chapter 14) and compare the palette numbers of all 64000 pixels, and
+   the palette. It is passed if test 3 is, and in each recording **at least 98 %** of the pictures are identical to the
+   reference in every pixel.
+5. **By hand.** Menus, status bar, automap, intermission, finale and sound, with the checks at the end of each chapter.
 
-- **Rust**: use `i32::wrapping_*`, `>>` on `i32` is arithmetic. No `f32/f64` in game logic.
-- **WebAssembly (WAT)**: `i32.mul` wraps; `i32.shr_s` arithmetic; `i32.div_s` traps on
-  overflow (`INT_MIN / -1`) — guard it; FixedMul via `i64.mul` + `i64.shr_s 16` +
-  `i32.wrap_i64`.
-- **WGSL**: `i32`/`u32` arithmetic wraps; no 64-bit integers — implement FixedMul as a
-  32×32→64 product from 16-bit limbs and FixedDiv as 64/32 long division, and test both
-  against a table of ≥10 000 random cases produced by a 64-bit-integer
-  implementation of chapter 02. No recursion: BSP
-  traversal and `P_RecursiveSound` use explicit stacks; action functions dispatch through
-  a `switch` on the action index. Signed `>>` on `i32` is arithmetic.
-- **Forth**: cell size must be ≥ 32 bits; mask/sign-extend to 32 bits after every
-  arithmetic op on 64-bit Forths; `/` on negative numbers may be floored — use symmetric
-  division (`SM/REM`) to match C truncation.
+Only the examiner has the reference results. A builder gets this description and the data files.

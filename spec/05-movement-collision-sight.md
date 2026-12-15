@@ -1,1087 +1,588 @@
-# 05 — Movement, collision, hitscan and sight
+# 05 — Movement, collision, shots and sight
 
-Source files: `p_map.c`, `p_maputl.c`, `p_sight.c`, `p_local.h`, plus `R_PointInSubsector`
-/ `R_PointOnSide` from `r_main.c` (used by the play simulation) and the blockmap/sector
-block-box setup in `p_setup.c`. Notation per `00-conventions.md`; `FixedMul`, `FixedDiv`
-(including its overflow clamp) and `R_PointToAngle2` are in chapter 02. Constants
-(`MAXRADIUS`, `MAPBLOCKSHIFT`, `USERANGE`, …) are listed in chapter 04.
+Where an object may stand, what it touches on the way, how a player slides along a wall, what a shot or the use button
+reaches, whom a blast hurts, what a moving floor or ceiling does to objects, and who can see whom.
 
-All results here are game state. Iteration order (blockmap cells, lines within a cell,
-things within a cell, intercepts) determines which pickups/specials/damage happen first
-and must be reproduced exactly. **[RNG]** marks `P_Random()` calls.
+Everything here decides the game state. The order in which cells, lines and objects are visited decides which item is
+picked up first, which line acts first and which random number an effect gets. So the order is part of the rules.
 
-## Global "tm" state
+## 0. Basics
 
-The collision code communicates through globals. Several callers (monster AI in ch 06,
-missiles, `P_XYMovement`) read them after a call, so they must exist with exactly these
-semantics:
+### 0.1 Notation
 
-| Global | Set by | Meaning |
+- **a ⊗ b** is fixed-point multiplication and **a ⊘ b** fixed-point division, both from chapter 02. The multiplication rounds down.
+  The division cuts off toward zero and gives the largest or smallest number if the result is too big, also when dividing by 0.
+  So no rule here fails when a distance is 0.
+- All sums, differences and products wrap at 32 bits (chapter 00).
+- **⌊a / n⌋** is a raw number divided by *n*, rounded down, also for negative numbers.
+- **Whole units** of a number are ⌊raw / 65536⌋.
+- "Between" or "inside" never includes the border unless the text says so.
+- Line flags have the numbers of the map file: 1 blocks everything, 2 blocks monsters, 4 is two-sided.
+- A line **has a back side** if its second side number in the map isn't −1. That isn't the same as the flag two-sided, and the
+  rules below say which of the two counts.
+
+### 0.2 Results that later rules read
+
+Some rules leave results behind. There is only one set of them for the whole game, and the latest rule that sets one wins,
+whichever object it was about. They keep their values from tic to tic and from level to level.
+
+| Result | Set by |
+|---|---|
+| checked object | the position check (§3) and the teleport placement (§5): the object it is made for |
+| found floor, found ceiling, found low floor | the same two |
+| ceiling line: the line that last lowered the found ceiling, or none | the same two |
+| touched lines and their count | the same two; the count also by crossing lines (§4.3) and by a monster that uses them (chapter 06) |
+| would fit (yes or no) | an attempted move (§4) |
+| last opening: lower edge, upper edge | every rule that looks at the opening of a line with a back side (§1.5), except sight |
+| last shot range | aiming (§8) and shots (§9) |
+| last aimed object | aiming |
+
+**Checks within checks.** Damage can wake a monster, and a waking monster can take a step at once (chapters 06 and 07). If that
+happens during a position check, the step's own position check overwrites the results above. Rules that run afterwards use
+the new values. This is an original mistake that must be kept, and §3.2 and §12 depend on it.
+
+### 0.3 Draws
+
+Only these rules here make draws: a lost soul or missile that hits something (§3.2), puffs and blood (§9), and the blood of
+crushing (§12). Damage, pickups and line specials make the draws of chapters 07 and 08. Nothing else in this chapter draws.
+
+## 1. Lines, sides and openings
+
+Every line has a first point and two **lengths**: second point minus first point, in x and in y, with sign. A line is
+**vertical** if its x length is 0, otherwise **horizontal** if its y length is 0, otherwise diagonal. It is **rising** if both
+lengths have the same sign, otherwise **falling**. Its **box** reaches from the smaller to the larger x and y of its two points.
+
+There are four slightly different tests for the side of a point. They disagree for points on the line or very near to it, so
+use the one that a rule names. All treat the line as endless.
+
+### 1.1 Side of a line
+
+For vertical and horizontal lines:
+
+| Line | Point | Side |
 |---|---|---|
-| `tmthing`, `tmflags` | `P_CheckPosition`, `P_TeleportMove` | mover and its flags at call time |
-| `tmx`, `tmy` | same | destination |
-| `tmbbox[4]` | same | `[BOXTOP]=y+r`, `[BOXBOTTOM]=y−r`, `[BOXRIGHT]=x+r`, `[BOXLEFT]=x−r` (indices TOP=0, BOTTOM=1, LEFT=2, RIGHT=3) |
-| `tmfloorz`, `tmceilingz`, `tmdropoffz` | same, adjusted by `PIT_CheckLine` | highest floor, lowest ceiling, lowest floor contacted |
-| `ceilingline` | `P_CheckPosition` (NULL), `PIT_CheckLine` | last line that lowered `tmceilingz` |
-| `floatok` | `P_TryMove` | move would fit vertically if mover changed z |
-| `spechit[8]`, `numspechit` | `PIT_CheckLine` | special lines touched |
-| `opentop`, `openbottom`, `openrange`, `lowfloor` | `P_LineOpening` | |
-| `linetarget`, `shootthing`, `shootz`, `la_damage`, `attackrange`, `aimslope` | aim/shoot | |
-| `topslope`, `bottomslope` | aim **and** sight (shared variables) | |
-| `trace` (divline), `intercepts[]`, `intercept_p`, `earlyout` | `P_PathTraverse` | |
-| `validcount` | incremented by many routines | line/sector visit stamp, starts at 1 |
-
-`validcount` is a single global counter shared with the renderer and with
-`P_RecursiveSound`. Each user increments it *before* a traversal and compares
-`line.validcount == validcount`. Any implementation that preserves "fresh stamp per
-traversal" is equivalent.
-
----
-
-## Geometry helpers (`p_maputl.c`)
-
-### P_AproxDistance
-
-```
-P_AproxDistance(dx, dy):
-    dx := abs(dx); dy := abs(dy)
-    if dx < dy: return dx + dy - (dx >> 1)
-    return dx + dy - (dy >> 1)
-```
-(`abs(MININT)` stays `MININT`, as in C on two's complement.)
-
-### P_PointOnLineSide → 0 (front) or 1 (back)
-
-```
-P_PointOnLineSide(x, y, line):
-    if line.dx == 0:
-        if x <= line.v1.x: return line.dy > 0
-        return line.dy < 0
-    if line.dy == 0:
-        if y <= line.v1.y: return line.dx < 0
-        return line.dx > 0
-    dx := x - line.v1.x; dy := y - line.v1.y
-    left  := FixedMul(line.dy >> FRACBITS, dx)
-    right := FixedMul(dy, line.dx >> FRACBITS)
-    if right < left: return 0
-    return 1                      // points exactly on the line are "back"
-```
-
-### P_BoxOnLineSide → 0, 1, or −1 (box crosses)
-
-Uses `ld.slopetype` (computed at load, ch 03: `ST_VERTICAL` if `dx==0`, else
-`ST_HORIZONTAL` if `dy==0`, else `ST_POSITIVE` if `FixedDiv(dy,dx) > 0`, else
-`ST_NEGATIVE`).
-
-```
-switch ld.slopetype:
-  ST_HORIZONTAL: p1 := box[TOP] > ld.v1.y;    p2 := box[BOTTOM] > ld.v1.y
-                 if ld.dx < 0: p1 ^= 1; p2 ^= 1
-  ST_VERTICAL:   p1 := box[RIGHT] < ld.v1.x;  p2 := box[LEFT] < ld.v1.x
-                 if ld.dy < 0: p1 ^= 1; p2 ^= 1
-  ST_POSITIVE:   p1 := P_PointOnLineSide(box[LEFT],  box[TOP],    ld)
-                 p2 := P_PointOnLineSide(box[RIGHT], box[BOTTOM], ld)
-  ST_NEGATIVE:   p1 := P_PointOnLineSide(box[RIGHT], box[TOP],    ld)
-                 p2 := P_PointOnLineSide(box[LEFT],  box[BOTTOM], ld)
-return (p1 == p2) ? p1 : -1
-```
-
-### P_PointOnDivlineSide → 0 or 1
-
-`divline_t { x, y, dx, dy }` (all fixed).
-
-```
-P_PointOnDivlineSide(x, y, line):
-    if line.dx == 0:
-        if x <= line.x: return line.dy > 0
-        return line.dy < 0
-    if line.dy == 0:
-        if y <= line.y: return line.dx < 0
-        return line.dx > 0
-    dx := x - line.x; dy := y - line.y
-    if (line.dy ^ line.dx ^ dx ^ dy) & 0x80000000:       // signs decide
-        if (line.dy ^ dx) & 0x80000000: return 1
-        return 0
-    left  := FixedMul(line.dy >> 8, dx >> 8)
-    right := FixedMul(dy >> 8, line.dx >> 8)
-    if right < left: return 0
-    return 1
-```
-
-### P_MakeDivline
-
-`dl := { li.v1.x, li.v1.y, li.dx, li.dy }`.
-
-### P_InterceptVector(v2, v1) → fraction along v2
-
-```
-den := FixedMul(v1.dy >> 8, v2.dx) - FixedMul(v1.dx >> 8, v2.dy)
-if den == 0: return 0                        // parallel
-num := FixedMul((v1.x - v2.x) >> 8, v1.dy) + FixedMul((v2.y - v1.y) >> 8, v1.dx)
-return FixedDiv(num, den)
-```
-
-`P_InterceptVector2` in `p_sight.c` is byte-for-byte the same function.
-
-### P_LineOpening
-
-```
-P_LineOpening(line):
-    if line.sidenum[1] == -1:             // one-sided
-        openrange := 0
-        return                            // opentop/openbottom/lowfloor keep stale values
-    front := line.frontsector; back := line.backsector
-    opentop := min(front.ceilingheight, back.ceilingheight)
-    if front.floorheight > back.floorheight:
-        openbottom := front.floorheight; lowfloor := back.floorheight
-    else:
-        openbottom := back.floorheight;  lowfloor := front.floorheight
-    openrange := opentop - openbottom
-```
-
-### R_PointOnSide and R_PointInSubsector (r_main.c)
-
-`R_PointOnSide(x, y, node)` is identical to `P_PointOnDivlineSide` except the final
-products are `left := FixedMul(node.dy >> FRACBITS, dx)` and
-`right := FixedMul(dy, node.dx >> FRACBITS)` (no `>> 8` scaling). (The node's
-partition `x, y, dx, dy` come from the NODES lump, ch 03.)
-
-```
-R_PointInSubsector(x, y):
-    if numnodes == 0: return &subsectors[0]
-    nodenum := numnodes - 1
-    while !(nodenum & NF_SUBSECTOR):             // NF_SUBSECTOR = 0x8000
-        node := &nodes[nodenum]
-        nodenum := node.children[R_PointOnSide(x, y, node)]
-    return &subsectors[nodenum & ~NF_SUBSECTOR]
-```
-
----
-
-## Blockmap and thing links
-
-### Blockmap layout (p_setup.c `P_LoadBlockMap`)
-
-The BLOCKMAP lump is an array of little-endian **signed** int16 words `blockmaplump[]`:
-`[0]=originx`, `[1]=originy` (map units), `[2]=width`, `[3]=height` (cells), then
-`width*height` offsets (in words, from the start of the lump) to line lists. Each list is a
-sequence of linedef numbers terminated by `-1`. Standard node builders start every list
-with a `0` word; the engine does **not** skip it, so **linedef 0 is a member of every
-cell** (see Quirks). `bmaporgx = originx << FRACBITS`, `bmaporgy = originy << FRACBITS`.
-`blocklinks[width*height]` (mobj heads) are cleared to NULL.
-
-Cell of a point: `bx = (x - bmaporgx) >> MAPBLOCKSHIFT`, `by = (y - bmaporgy) >>
-MAPBLOCKSHIFT` (arithmetic shift, so points left/below the origin give negative cells).
-
-Sector block boxes (`P_GroupLines`): for each sector, the bbox of all its lines' vertices
-gives `blockbox[TOP] = min((bbox[TOP] - bmaporgy + MAXRADIUS) >> 23, bmapheight-1)`,
-`blockbox[BOTTOM] = max((bbox[BOTTOM] - bmaporgy - MAXRADIUS) >> 23, 0)`,
-`blockbox[RIGHT] = min((bbox[RIGHT] - bmaporgx + MAXRADIUS) >> 23, bmapwidth-1)`,
-`blockbox[LEFT] = max((bbox[LEFT] - bmaporgx - MAXRADIUS) >> 23, 0)`.
-
-### P_UnsetThingPosition
-
-```
-P_UnsetThingPosition(thing):
-    if !(thing.flags & MF_NOSECTOR):
-        if thing.snext: thing.snext.sprev := thing.sprev
-        if thing.sprev: thing.sprev.snext := thing.snext
-        else: thing.subsector.sector.thinglist := thing.snext
-    if !(thing.flags & MF_NOBLOCKMAP):
-        if thing.bnext: thing.bnext.bprev := thing.bprev
-        if thing.bprev: thing.bprev.bnext := thing.bnext
-        else:
-            bx := (thing.x - bmaporgx) >> MAPBLOCKSHIFT; by := (thing.y - bmaporgy) >> MAPBLOCKSHIFT
-            if 0 <= bx < bmapwidth && 0 <= by < bmapheight:
-                blocklinks[by*bmapwidth + bx] := thing.bnext
-```
-
-The thing's own `snext/sprev/bnext/bprev` are **not** cleared. The head cell is recomputed
-from the *current* `x, y`.
-
-### P_SetThingPosition
-
-```
-P_SetThingPosition(thing):
-    ss := R_PointInSubsector(thing.x, thing.y)
-    thing.subsector := ss                               // always, even with MF_NOSECTOR
-    if !(thing.flags & MF_NOSECTOR):                    // push at head of sector list
-        sec := ss.sector
-        thing.sprev := NULL; thing.snext := sec.thinglist
-        if sec.thinglist: sec.thinglist.sprev := thing
-        sec.thinglist := thing
-    if !(thing.flags & MF_NOBLOCKMAP):
-        bx, by := cell of (thing.x, thing.y)
-        if in range:                                    // push at head of cell list
-            link := &blocklinks[by*bmapwidth + bx]
-            thing.bprev := NULL; thing.bnext := *link
-            if *link: (*link).bprev := thing
-            *link := thing
-        else:
-            thing.bnext := thing.bprev := NULL          // off the blockmap: uncollidable
-```
-
-Because insertion is at the head, **cell iteration visits the most recently
-linked thing first**. Every successful move relinks, so order changes constantly; follow
-it exactly.
-
-### P_BlockLinesIterator
-
-```
-P_BlockLinesIterator(x, y, func) -> bool:
-    if x < 0 || y < 0 || x >= bmapwidth || y >= bmapheight: return true
-    offset := blockmap[y*bmapwidth + x]                 // blockmap = blockmaplump + 4
-    for list := blockmaplump + offset; *list != -1; list++:
-        ld := &lines[*list]
-        if ld.validcount == validcount: continue
-        ld.validcount := validcount
-        if !func(ld): return false
-    return true
-```
-
-### P_BlockThingsIterator
-
-```
-P_BlockThingsIterator(x, y, func) -> bool:
-    if out of range: return true
-    for mobj := blocklinks[y*bmapwidth + x]; mobj != NULL; mobj := mobj.bnext:
-        if !func(mobj): return false
-    return true
-```
-
-`mobj.bnext` is read **after** `func(mobj)` returns. If `func` unlinked `mobj` (removal,
-or a move into another cell), its stale `bnext` is still followed. No validcount for
-things.
-
----
-
-## Position checking (`p_map.c`)
-
-### PIT_CheckThing
-
-```
-PIT_CheckThing(thing) -> bool (false = blocked / stop):
-    if !(thing.flags & (MF_SOLID | MF_SPECIAL | MF_SHOOTABLE)): return true
-    blockdist := thing.radius + tmthing.radius
-    if abs(thing.x - tmx) >= blockdist || abs(thing.y - tmy) >= blockdist: return true
-    if thing == tmthing: return true
-
-    if tmthing.flags & MF_SKULLFLY:                       // lost soul slams
-        damage := ((P_Random() % 8) + 1) * tmthing.info.damage          [RNG]
-        P_DamageMobj(thing, tmthing, tmthing, damage)
-        tmthing.flags &= ~MF_SKULLFLY
-        tmthing.momx := tmthing.momy := tmthing.momz := 0
-        P_SetMobjState(tmthing, tmthing.info.spawnstate)
-        return false
-
-    if tmthing.flags & MF_MISSILE:
-        if tmthing.z > thing.z + thing.height: return true              // over
-        if tmthing.z + tmthing.height < thing.z: return true            // under
-        if tmthing.target != NULL && (tmthing.target.type == thing.type
-              || (tmthing.target.type == MT_KNIGHT  && thing.type == MT_BRUISER)
-              || (tmthing.target.type == MT_BRUISER && thing.type == MT_KNIGHT)):
-            if thing == tmthing.target: return true                     // own shooter
-            if thing.type != MT_PLAYER: return false                    // same species: explode, no damage
-        if !(thing.flags & MF_SHOOTABLE):
-            return !(thing.flags & MF_SOLID)
-        damage := ((P_Random() % 8) + 1) * tmthing.info.damage          [RNG]
-        P_DamageMobj(thing, tmthing, tmthing.target, damage)
-        return false
-
-    if thing.flags & MF_SPECIAL:
-        solid := thing.flags & MF_SOLID
-        if tmflags & MF_PICKUP: P_TouchSpecialThing(thing, tmthing)     // ch 07
-        return !solid
-    return !(thing.flags & MF_SOLID)
-```
-
-There is **no height test** for non-missiles: things are infinitely tall for blocking and
-pickup purposes. Damage RNG is drawn before `P_DamageMobj`.
-
-### PIT_CheckLine
-
-```
-PIT_CheckLine(ld) -> bool:
-    if tmbbox[RIGHT] <= ld.bbox[LEFT] || tmbbox[LEFT] >= ld.bbox[RIGHT]
-       || tmbbox[TOP] <= ld.bbox[BOTTOM] || tmbbox[BOTTOM] >= ld.bbox[TOP]:
-        return true
-    if P_BoxOnLineSide(tmbbox, ld) != -1: return true
-    // the box touches the line
-    if ld.backsector == NULL: return false                      // one-sided
-    if !(tmthing.flags & MF_MISSILE):
-        if ld.flags & ML_BLOCKING: return false                 // 1
-        if tmthing.player == NULL && (ld.flags & ML_BLOCKMONSTERS): return false   // 2
-    P_LineOpening(ld)
-    if opentop < tmceilingz: tmceilingz := opentop; ceilingline := ld
-    if openbottom > tmfloorz: tmfloorz := openbottom
-    if lowfloor < tmdropoffz: tmdropoffz := lowfloor
-    if ld.special:
-        spechit[numspechit] := ld          // NO bounds check, MAXSPECIALCROSS = 8 (see Quirks)
-        numspechit++
-    return true
-```
-
-### P_CheckPosition
-
-```
-P_CheckPosition(thing, x, y) -> bool:
-    tmthing := thing; tmflags := thing.flags
-    tmx := x; tmy := y
-    tmbbox := {TOP: y + r, BOTTOM: y - r, RIGHT: x + r, LEFT: x - r}   (r = thing.radius)
-    newsubsec := R_PointInSubsector(x, y)
-    ceilingline := NULL
-    tmfloorz := tmdropoffz := newsubsec.sector.floorheight
-    tmceilingz := newsubsec.sector.ceilingheight
-    validcount++
-    numspechit := 0
-    if tmflags & MF_NOCLIP: return true
-
-    // things, box widened by MAXRADIUS
-    xl := (tmbbox[LEFT]   - bmaporgx - MAXRADIUS) >> MAPBLOCKSHIFT
-    xh := (tmbbox[RIGHT]  - bmaporgx + MAXRADIUS) >> MAPBLOCKSHIFT
-    yl := (tmbbox[BOTTOM] - bmaporgy - MAXRADIUS) >> MAPBLOCKSHIFT
-    yh := (tmbbox[TOP]    - bmaporgy + MAXRADIUS) >> MAPBLOCKSHIFT
-    for bx := xl..xh:                    // x outer
-        for by := yl..yh:                // y inner
-            if !P_BlockThingsIterator(bx, by, PIT_CheckThing): return false
-
-    // lines, no margin
-    xl := (tmbbox[LEFT] - bmaporgx) >> 23;  xh := (tmbbox[RIGHT] - bmaporgx) >> 23
-    yl := (tmbbox[BOTTOM] - bmaporgy) >> 23; yh := (tmbbox[TOP] - bmaporgy) >> 23
-    for bx := xl..xh:
-        for by := yl..yh:
-            if !P_BlockLinesIterator(bx, by, PIT_CheckLine): return false
-    return true
-```
-
-Things are checked before lines, so items are picked up (and skulls/missiles deal damage)
-even if a wall then blocks the move. Pickups are side effects of *any* `P_CheckPosition`
-call, including those from `P_ThingHeightClip`, `G_CheckSpot`, nightmare respawn and
-arch-vile resurrection checks (only when the mover has `MF_PICKUP`).
-
-### P_TryMove
-
-```
-P_TryMove(thing, x, y) -> bool:
-    floatok := false
-    if !P_CheckPosition(thing, x, y): return false
-    if !(thing.flags & MF_NOCLIP):
-        if tmceilingz - tmfloorz < thing.height: return false          // doesn't fit
-        floatok := true
-        if !(thing.flags & MF_TELEPORT) && tmceilingz - thing.z < thing.height: return false
-        if !(thing.flags & MF_TELEPORT) && tmfloorz - thing.z > 24*FRACUNIT: return false
-        if !(thing.flags & (MF_DROPOFF | MF_FLOAT)) && tmfloorz - tmdropoffz > 24*FRACUNIT:
-            return false
-    P_UnsetThingPosition(thing)
-    oldx := thing.x; oldy := thing.y
-    thing.floorz := tmfloorz; thing.ceilingz := tmceilingz
-    thing.x := x; thing.y := y
-    P_SetThingPosition(thing)
-    if !(thing.flags & (MF_TELEPORT | MF_NOCLIP)):
-        loop:                                       // C: while (numspechit--)  (ch16 §16.6.2)
-            old := numspechit; numspechit := old - 1   // decrement ALWAYS happens
-            if old == 0: break                      // leaves numspechit == -1
-            ld := spechit[numspechit]               // LAST touched first
-            side := P_PointOnLineSide(thing.x, thing.y, ld)
-            oldside := P_PointOnLineSide(oldx, oldy, ld)
-            if side != oldside && ld.special:
-                P_CrossSpecialLine(index of ld, oldside, thing)           // ch 08
-    return true
-```
-
-- The step-up test (24 units) is strict `>`; a step of exactly 24 is allowed.
-- `z` is not changed here; `P_ZMovement` snaps the mover to the new floor next.
-- `P_CrossSpecialLine` may teleport the thing (`P_TeleportMove` resets `numspechit := 0`
-  and the globals). The loop then ends with `numspechit == -1`, exactly as in the non-teleport case:
-  the post-decrement leaves −1 in every case, and −1 is hashed (ch14 T), so it is **not**
-  harmless (ch16 §16.6.2).
-- Specials are processed in reverse order of discovery, not in crossing order.
-
-### P_ThingHeightClip
-
-```
-P_ThingHeightClip(thing) -> bool:
-    onfloor := (thing.z == thing.floorz)
-    P_CheckPosition(thing, thing.x, thing.y)       // result ignored; may pick up items
-    thing.floorz := tmfloorz; thing.ceilingz := tmceilingz
-    if onfloor: thing.z := thing.floorz
-    else if thing.z + thing.height > thing.ceilingz: thing.z := thing.ceilingz - thing.height
-    return !(thing.ceilingz - thing.floorz < thing.height)
-```
-
-If `P_CheckPosition` returned false early (blocked by a thing), `tmfloorz/tmceilingz`
-are only the subsector sector's values (lines were not examined).
-
-### P_TeleportMove and PIT_StompThing
-
-```
-PIT_StompThing(thing):
-    if !(thing.flags & MF_SHOOTABLE): return true
-    blockdist := thing.radius + tmthing.radius
-    if abs(thing.x - tmx) >= blockdist || abs(thing.y - tmy) >= blockdist: return true
-    if thing == tmthing: return true
-    if tmthing.player == NULL && gamemap != 30: return false      // monsters can't telefrag
-    P_DamageMobj(thing, tmthing, tmthing, 10000)
-    return true
-
-P_TeleportMove(thing, x, y) -> bool:
-    (same tm* initialisation as P_CheckPosition, including validcount++, numspechit := 0,
-     ceilingline := NULL, tmfloorz/tmdropoffz/tmceilingz from R_PointInSubsector(x,y).sector)
-    for bx in thing-range xl..xh (with MAXRADIUS margin), by in yl..yh:
-        if !P_BlockThingsIterator(bx, by, PIT_StompThing): return false
-    P_UnsetThingPosition(thing)
-    thing.floorz := tmfloorz; thing.ceilingz := tmceilingz
-    thing.x := x; thing.y := y
-    P_SetThingPosition(thing)
-    return true
-```
-
-No line checks; the destination floor/ceiling is the containing sector's only. `MF_NOCLIP`
-is ignored. Telefrags already applied stay applied if a later monster check fails.
-`gamemap == 30` is tested in every game mode.
-
----
-
-## Sliding (`P_SlideMove`)
-
-Globals: `bestslidefrac`, `secondslidefrac`, `bestslideline`, `secondslideline`,
-`slidemo`, `tmxmove`, `tmymove`.
-
-### P_HitSlideLine
-
-```
-P_HitSlideLine(ld):
-    if ld.slopetype == ST_HORIZONTAL: tmymove := 0; return
-    if ld.slopetype == ST_VERTICAL:   tmxmove := 0; return
-    side := P_PointOnLineSide(slidemo.x, slidemo.y, ld)
-    lineangle := R_PointToAngle2(0, 0, ld.dx, ld.dy)
-    if side == 1: lineangle += ANG180
-    moveangle := R_PointToAngle2(0, 0, tmxmove, tmymove)
-    deltaangle := moveangle - lineangle
-    if deltaangle > ANG180: deltaangle += ANG180        // (original; not a proper fold)
-    lineangle >>= ANGLETOFINESHIFT; deltaangle >>= ANGLETOFINESHIFT
-    movelen := P_AproxDistance(tmxmove, tmymove)
-    newlen := FixedMul(movelen, finecosine[deltaangle])
-    tmxmove := FixedMul(newlen, finecosine[lineangle])
-    tmymove := FixedMul(newlen, finesine[lineangle])
-```
-
-### PTR_SlideTraverse
-
-```
-PTR_SlideTraverse(in) -> bool:
-    if !in.isaline: fatal "PTR_SlideTraverse: not a line?"
-    li := in.d.line
-    if !(li.flags & ML_TWOSIDED):
-        if P_PointOnLineSide(slidemo.x, slidemo.y, li): return true    // ignore back side
-        goto isblocking
-    P_LineOpening(li)
-    if openrange < slidemo.height: goto isblocking
-    if opentop - slidemo.z < slidemo.height: goto isblocking
-    if openbottom - slidemo.z > 24*FRACUNIT: goto isblocking
-    return true
-  isblocking:
-    if in.frac < bestslidefrac:
-        secondslidefrac := bestslidefrac; secondslideline := bestslideline
-        bestslidefrac := in.frac; bestslideline := li
-    return false
-```
-
-Uses the `ML_TWOSIDED` flag (not `backsector`) and the mover's centre for the side test.
-No drop-off test.
-
-### P_SlideMove
-
-```
-P_SlideMove(mo):
-    slidemo := mo; hitcount := 0
-  retry:
-    hitcount++
-    if hitcount == 3: goto stairstep
-    if mo.momx > 0: leadx := mo.x + mo.radius; trailx := mo.x - mo.radius
-    else:           leadx := mo.x - mo.radius; trailx := mo.x + mo.radius
-    if mo.momy > 0: leady := mo.y + mo.radius; traily := mo.y - mo.radius
-    else:           leady := mo.y - mo.radius; traily := mo.y + mo.radius
-    bestslidefrac := FRACUNIT + 1
-    P_PathTraverse(leadx,  leady,  leadx  + mo.momx, leady  + mo.momy, PT_ADDLINES, PTR_SlideTraverse)
-    P_PathTraverse(trailx, leady,  trailx + mo.momx, leady  + mo.momy, PT_ADDLINES, PTR_SlideTraverse)
-    P_PathTraverse(leadx,  traily, leadx  + mo.momx, traily + mo.momy, PT_ADDLINES, PTR_SlideTraverse)
-    if bestslidefrac == FRACUNIT + 1:
-      stairstep:
-        if !P_TryMove(mo, mo.x, mo.y + mo.momy):
-            P_TryMove(mo, mo.x + mo.momx, mo.y)
-        return
-    bestslidefrac -= 0x800
-    if bestslidefrac > 0:
-        newx := FixedMul(mo.momx, bestslidefrac); newy := FixedMul(mo.momy, bestslidefrac)
-        if !P_TryMove(mo, mo.x + newx, mo.y + newy): goto stairstep
-    bestslidefrac := FRACUNIT - (bestslidefrac + 0x800)
-    if bestslidefrac > FRACUNIT: bestslidefrac := FRACUNIT
-    if bestslidefrac <= 0: return
-    tmxmove := FixedMul(mo.momx, bestslidefrac)
-    tmymove := FixedMul(mo.momy, bestslidefrac)
-    P_HitSlideLine(bestslideline)
-    mo.momx := tmxmove; mo.momy := tmymove
-    if !P_TryMove(mo, mo.x + tmxmove, mo.y + tmymove): goto retry
-```
-
-Notes: the traces use the full momentum `momx/momy`, not the (possibly halved) step from
-`P_XYMovement`. `momx == 0` is treated as negative. The stairstep path tries the
-**y-only** move first, then x-only, and does **not** change `momx/momy`. Each
-`P_PathTraverse` increments `validcount` and resets the intercept list; each `P_TryMove`
-may cross special lines (so a slide can trigger lines in the middle).
-
----
-
-## Path traversal and intercepts (`p_maputl.c`)
-
-```
-intercept_t { frac : fixed; isaline : bool; d : line* or mobj* }
-MAXINTERCEPTS = 128
-PT_ADDLINES = 1, PT_ADDTHINGS = 2, PT_EARLYOUT = 4
-```
-
-### PIT_AddLineIntercepts
-
-```
-PIT_AddLineIntercepts(ld) -> bool:
-    if trace.dx > 16*FRACUNIT || trace.dy > 16*FRACUNIT
-       || trace.dx < -16*FRACUNIT || trace.dy < -16*FRACUNIT:
-        s1 := P_PointOnDivlineSide(ld.v1.x, ld.v1.y, &trace)
-        s2 := P_PointOnDivlineSide(ld.v2.x, ld.v2.y, &trace)
-    else:
-        s1 := P_PointOnLineSide(trace.x, trace.y, ld)
-        s2 := P_PointOnLineSide(trace.x + trace.dx, trace.y + trace.dy, ld)
-    if s1 == s2: return true
-    P_MakeDivline(ld, &dl)
-    frac := P_InterceptVector(&trace, &dl)
-    if frac < 0: return true                         // behind the source
-    if earlyout && frac < FRACUNIT && ld.backsector == NULL: return false
-    append {frac, isaline: true, d: ld}
-    return true
-```
-
-Long traces test the line's endpoints against the infinite trace; short traces (both
-|dx|, |dy| ≤ 16 units) test the trace's endpoints against the *infinite* line. In the short
-case a line whose extension crosses the trace is accepted even if the segment does not
-(see Quirks). `frac > FRACUNIT` entries are stored but never traversed.
-
-### PIT_AddThingIntercepts
-
-```
-PIT_AddThingIntercepts(thing) -> bool:
-    tracepositive := (trace.dx ^ trace.dy) > 0        // signed int comparison
-    if tracepositive:
-        x1 := thing.x - r; y1 := thing.y + r; x2 := thing.x + r; y2 := thing.y - r
-    else:
-        x1 := thing.x - r; y1 := thing.y - r; x2 := thing.x + r; y2 := thing.y + r
-    s1 := P_PointOnDivlineSide(x1, y1, &trace); s2 := P_PointOnDivlineSide(x2, y2, &trace)
-    if s1 == s2: return true
-    dl := {x1, y1, x2 - x1, y2 - y1}
-    frac := P_InterceptVector(&trace, &dl)
-    if frac < 0: return true
-    append {frac, isaline: false, d: thing}
-    return true
-```
-
-A thing is hit when the trace crosses one diagonal of its box (the diagonal chosen to be
-roughly perpendicular to the trace). No validcount: things are found once per visited cell.
-
-### P_TraverseIntercepts
-
-```
-P_TraverseIntercepts(func, maxfrac) -> bool:
-    count := intercept_p - intercepts
-    in := NULL
-    repeat count times:
-        dist := MAXINT
-        for scan in intercepts[0 .. intercept_p):     // array order
-            if scan.frac < dist: dist := scan.frac; in := scan
-        if dist > maxfrac: return true
-        if !func(in): return false
-        in.frac := MAXINT                             // consumed
-    return true
-```
-
-Selection by strictly smallest `frac`; ties go to the entry added first. Since lines of a
-cell are added before its things, a line and thing at the same `frac` resolve to the
-line (if in the same or an earlier cell).
-
-### P_PathTraverse
-
-```
-P_PathTraverse(x1, y1, x2, y2, flags, trav) -> bool:
-    earlyout := flags & PT_EARLYOUT
-    validcount++
-    intercept_p := intercepts                                 // empty list
-    if ((x1 - bmaporgx) & (MAPBLOCKSIZE-1)) == 0: x1 += FRACUNIT   // avoid exact cell edge
-    if ((y1 - bmaporgy) & (MAPBLOCKSIZE-1)) == 0: y1 += FRACUNIT
-    trace := {x1, y1, x2 - x1, y2 - y1}                       // uses the nudged start
-    x1 -= bmaporgx; y1 -= bmaporgy; xt1 := x1 >> 23; yt1 := y1 >> 23
-    x2 -= bmaporgx; y2 -= bmaporgy; xt2 := x2 >> 23; yt2 := y2 >> 23
-
-    if xt2 > xt1:   mapxstep := 1;  partial := FRACUNIT - ((x1 >> 7) & (FRACUNIT-1))
-                    ystep := FixedDiv(y2 - y1, abs(x2 - x1))
-    elif xt2 < xt1: mapxstep := -1; partial := (x1 >> 7) & (FRACUNIT-1)
-                    ystep := FixedDiv(y2 - y1, abs(x2 - x1))
-    else:           mapxstep := 0;  partial := FRACUNIT; ystep := 256*FRACUNIT
-    yintercept := (y1 >> 7) + FixedMul(partial, ystep)
-
-    if yt2 > yt1:   mapystep := 1;  partial := FRACUNIT - ((y1 >> 7) & (FRACUNIT-1))
-                    xstep := FixedDiv(x2 - x1, abs(y2 - y1))
-    elif yt2 < yt1: mapystep := -1; partial := (y1 >> 7) & (FRACUNIT-1)
-                    xstep := FixedDiv(x2 - x1, abs(y2 - y1))
-    else:           mapystep := 0;  partial := FRACUNIT; xstep := 256*FRACUNIT
-    xintercept := (x1 >> 7) + FixedMul(partial, xstep)
-
-    mapx := xt1; mapy := yt1
-    for count := 0; count < 64; count++:
-        if flags & PT_ADDLINES:
-            if !P_BlockLinesIterator(mapx, mapy, PIT_AddLineIntercepts): return false
-        if flags & PT_ADDTHINGS:
-            if !P_BlockThingsIterator(mapx, mapy, PIT_AddThingIntercepts): return false
-        if mapx == xt2 && mapy == yt2: break
-        if (yintercept >> FRACBITS) == mapy:
-            yintercept += ystep; mapx += mapxstep
-        elif (xintercept >> FRACBITS) == mapx:
-            xintercept += xstep; mapy += mapystep
-        // else: no step this iteration (same cell is scanned again)
-    return P_TraverseIntercepts(trav, FRACUNIT)
-```
-
-`x >> 7` converts map fixed-point to "cell units with 16 fractional bits". At most 64
-iterations (cells). Callers: `P_SlideMove`, `P_AimLineAttack`, `P_LineAttack`,
-`P_UseLines`. No caller in the game passes `PT_EARLYOUT`.
-
----
-
-## Hitscan
-
-### P_AimLineAttack
-
-```
-P_AimLineAttack(t1, angle, distance) -> slope:
-    a := angle >> ANGLETOFINESHIFT
-    shootthing := t1
-    x2 := t1.x + (distance >> FRACBITS) * finecosine[a]       // integer multiply
-    y2 := t1.y + (distance >> FRACBITS) * finesine[a]
-    shootz := t1.z + (t1.height >> 1) + 8*FRACUNIT
-    topslope := 100*FRACUNIT/160        // = 40960
-    bottomslope := -100*FRACUNIT/160    // = -40960
-    attackrange := distance
-    linetarget := NULL
-    P_PathTraverse(t1.x, t1.y, x2, y2, PT_ADDLINES | PT_ADDTHINGS, PTR_AimTraverse)
-    return linetarget ? aimslope : 0
-```
-
-### PTR_AimTraverse
-
-```
-PTR_AimTraverse(in):
-    if in.isaline:
-        li := in.d.line
-        if !(li.flags & ML_TWOSIDED): return false
-        P_LineOpening(li)
-        if openbottom >= opentop: return false
-        dist := FixedMul(attackrange, in.frac)
-        if li.frontsector.floorheight != li.backsector.floorheight:
-            slope := FixedDiv(openbottom - shootz, dist)
-            if slope > bottomslope: bottomslope := slope
-        if li.frontsector.ceilingheight != li.backsector.ceilingheight:
-            slope := FixedDiv(opentop - shootz, dist)
-            if slope < topslope: topslope := slope
-        if topslope <= bottomslope: return false
-        return true
-    th := in.d.thing
-    if th == shootthing: return true
-    if !(th.flags & MF_SHOOTABLE): return true
-    dist := FixedMul(attackrange, in.frac)
-    thingtopslope := FixedDiv(th.z + th.height - shootz, dist)
-    if thingtopslope < bottomslope: return true
-    thingbottomslope := FixedDiv(th.z - shootz, dist)
-    if thingbottomslope > topslope: return true
-    if thingtopslope > topslope: thingtopslope := topslope
-    if thingbottomslope < bottomslope: thingbottomslope := bottomslope
-    aimslope := (thingtopslope + thingbottomslope) / 2       // C division
-    linetarget := th
-    return false
-```
-
-The first shootable thing within the vertical window is the target, even if it is a
-friendly/any species. `dist` may be 0 at `frac = 0`; `FixedDiv` then returns its overflow
-clamp (ch 02), no division by zero.
-
-### P_LineAttack
-
-```
-P_LineAttack(t1, angle, distance, slope, damage):
-    a := angle >> ANGLETOFINESHIFT
-    shootthing := t1; la_damage := damage
-    x2 := t1.x + (distance >> FRACBITS) * finecosine[a]
-    y2 := t1.y + (distance >> FRACBITS) * finesine[a]
-    shootz := t1.z + (t1.height >> 1) + 8*FRACUNIT
-    attackrange := distance
-    aimslope := slope
-    P_PathTraverse(t1.x, t1.y, x2, y2, PT_ADDLINES | PT_ADDTHINGS, PTR_ShootTraverse)
-```
-
-### PTR_ShootTraverse
-
-```
-PTR_ShootTraverse(in):
-    if in.isaline:
-        li := in.d.line
-        if li.special: P_ShootSpecialLine(shootthing, li)       // ch 08 (every line reached)
-        if !(li.flags & ML_TWOSIDED): goto hitline
-        P_LineOpening(li)
-        dist := FixedMul(attackrange, in.frac)
-        if li.frontsector.floorheight != li.backsector.floorheight:
-            if FixedDiv(openbottom - shootz, dist) > aimslope: goto hitline
-        if li.frontsector.ceilingheight != li.backsector.ceilingheight:
-            if FixedDiv(opentop - shootz, dist) < aimslope: goto hitline
-        return true
-      hitline:
-        frac := in.frac - FixedDiv(4*FRACUNIT, attackrange)
-        x := trace.x + FixedMul(trace.dx, frac)
-        y := trace.y + FixedMul(trace.dy, frac)
-        z := shootz + FixedMul(aimslope, FixedMul(frac, attackrange))
-        if li.frontsector.ceilingpic == skyflatnum:
-            if z > li.frontsector.ceilingheight: return false            // into the sky: no puff
-            if li.backsector != NULL && li.backsector.ceilingpic == skyflatnum: return false
-        P_SpawnPuff(x, y, z)                                             [RNG ×4, ch 04]
-        return false
-    th := in.d.thing
-    if th == shootthing: return true
-    if !(th.flags & MF_SHOOTABLE): return true
-    dist := FixedMul(attackrange, in.frac)
-    thingtopslope := FixedDiv(th.z + th.height - shootz, dist)
-    if thingtopslope < aimslope: return true
-    thingbottomslope := FixedDiv(th.z - shootz, dist)
-    if thingbottomslope > aimslope: return true
-    frac := in.frac - FixedDiv(10*FRACUNIT, attackrange)
-    x, y, z := as above with this frac
-    if in.d.thing.flags & MF_NOBLOOD: P_SpawnPuff(x, y, z)                [RNG ×4]
-    else: P_SpawnBlood(x, y, z, la_damage)                                [RNG ×4]
-    if la_damage: P_DamageMobj(th, shootthing, shootthing, la_damage)     // ch 07
-    return false
-```
-
-The sky test uses the line's **front** sector regardless of which side the shot comes
-from. The puff/blood is spawned before damage is applied.
-
----
-
-## Use lines
-
-```
-P_UseLines(player):
-    usething := player.mo
-    a := player.mo.angle >> ANGLETOFINESHIFT
-    x1 := mo.x; y1 := mo.y
-    x2 := x1 + (USERANGE >> FRACBITS) * finecosine[a]       // 64 units from the centre
-    y2 := y1 + (USERANGE >> FRACBITS) * finesine[a]
-    P_PathTraverse(x1, y1, x2, y2, PT_ADDLINES, PTR_UseTraverse)
-
-PTR_UseTraverse(in):
-    if !in.d.line.special:
-        P_LineOpening(in.d.line)
-        if openrange <= 0:
-            S_StartSound(usething, sfx_noway)
-            return false
-        return true
-    side := (P_PointOnLineSide(usething.x, usething.y, in.d.line) == 1) ? 1 : 0
-    P_UseSpecialLine(usething, in.d.line, side)              // ch 08
-    return false                                             // only the first special line
-```
-
-Openings with `openrange > 0` (including too-low ones) let the use continue through. The
-"oof" (`sfx_noway`) is played on the first closed non-special line.
-
----
-
-## Radius attacks
-
-```
-P_RadiusAttack(spot, source, damage):
-    dist := (damage + MAXRADIUS) << FRACBITS        // 32-bit wrap: equals damage << 16, see below
-    yh := (spot.y + dist - bmaporgy) >> 23; yl := (spot.y - dist - bmaporgy) >> 23
-    xh := (spot.x + dist - bmaporgx) >> 23; xl := (spot.x - dist - bmaporgx) >> 23
-    bombspot := spot; bombsource := source; bombdamage := damage
-    for y := yl..yh:              // y OUTER
-        for x := xl..xh:          // x inner
-            P_BlockThingsIterator(x, y, PIT_RadiusAttack)
-
-PIT_RadiusAttack(thing):
-    if !(thing.flags & MF_SHOOTABLE): return true
-    if thing.type == MT_CYBORG || thing.type == MT_SPIDER: return true
-    dx := abs(thing.x - bombspot.x); dy := abs(thing.y - bombspot.y)
-    dist := max(dx, dy)
-    dist := (dist - thing.radius) >> FRACBITS
-    if dist < 0: dist := 0
-    if dist >= bombdamage: return true
-    if P_CheckSight(thing, bombspot):
-        P_DamageMobj(thing, bombspot, bombsource, bombdamage - dist)
-    return true
-```
-
-About `dist`: `MAXRADIUS` is `32*FRACUNIT`, so `(damage + MAXRADIUS) << FRACBITS` is
-`(damage << 16) + (32 << 32)`, and in 32-bit wrapping arithmetic the second term vanishes:
-`dist == damage << 16` exactly. Implement it as written with 32-bit wrap (result:
-`damage*FRACUNIT`). The cell range therefore covers `damage` units around the spot, not
-`damage + 32`; things whose centre lies in a cell outside that range are not damaged even
-if their radius would reach.
-
-Distance is Chebyshev (max of |dx|, |dy|) minus the target's radius, in whole units.
-The bombspot itself is hit if shootable (e.g. a barrel's own explosion hits the barrel —
-its health is already ≤ 0 and `P_DamageMobj` ignores it, ch 07).
-
----
-
-## Sector height changes (crushing)
-
-```
-P_ChangeSector(sector, crunch) -> bool nofit:
-    nofit := false; crushchange := crunch
-    for x := sector.blockbox[LEFT] .. sector.blockbox[RIGHT]:      // x OUTER
-        for y := sector.blockbox[BOTTOM] .. sector.blockbox[TOP]:
-            P_BlockThingsIterator(x, y, PIT_ChangeSector)
-    return nofit
-
-PIT_ChangeSector(thing):
-    if P_ThingHeightClip(thing): return true
-    if thing.health <= 0:                                  // corpses → gibs
-        P_SetMobjState(thing, S_GIBS)
-        thing.flags &= ~MF_SOLID
-        thing.height := 0; thing.radius := 0
-        return true
-    if thing.flags & MF_DROPPED:
-        P_RemoveMobj(thing)
-        return true
-    if !(thing.flags & MF_SHOOTABLE): return true
-    nofit := true
-    if crushchange && !(leveltime & 3):
-        P_DamageMobj(thing, NULL, NULL, 10)
-        mo := P_SpawnMobj(thing.x, thing.y, thing.z + thing.height/2, MT_BLOOD)   [RNG]
-        mo.momx := (P_Random() - P_Random()) << 12                                [RNG][RNG]
-        mo.momy := (P_Random() - P_Random()) << 12                                [RNG][RNG]
-    return true
-```
-
-- Every blockmap-linked thing in the cell range is clipped, whether or not it is in the
-  moving sector. Things with `MF_NOBLOCKMAP` (missiles, puffs, blood, fog) are never
-  adjusted.
-- `thing.height/2` is C division. Crush blood (no tic randomisation, unlike
-  `P_SpawnBlood`) has horizontal momentum and moves through `P_TryMove`; it is not in the
-  list of types excluded from `P_CrossSpecialLine` (ch 08), so it can activate
-  monster-crossable lines.
-- The caller (ch 08) may call `P_ChangeSector` twice per tic when it reverts a blocked
-  move: the second pass repeats clipping, gibbing and (if `crunch`) damage.
-
----
-
-## Sight (`p_sight.c`)
-
-Globals: `sightzstart`, `topslope`, `bottomslope` (shared with aiming), `strace`
-(divline), `t2x`, `t2y`.
-
-### P_DivlineSide → 0 front, 1 back, 2 on
-
-```
-P_DivlineSide(x, y, node):
-    if node.dx == 0:
-        if x == node.x: return 2
-        if x <= node.x: return node.dy > 0
-        return node.dy < 0
-    if node.dy == 0:
-        if x == node.y: return 2            // BUG: compares x with node.y (keep it)
-        if y <= node.y: return node.dx < 0
-        return node.dx > 0
-    dx := x - node.x; dy := y - node.y
-    left  := (node.dy >> FRACBITS) * (dx >> FRACBITS)    // plain int multiply, wraps
-    right := (dy >> FRACBITS) * (node.dx >> FRACBITS)
-    if right < left: return 0
-    if left == right: return 2
-    return 1
-```
-
-### P_CrossSubsector
-
-```
-P_CrossSubsector(num) -> bool:
-    sub := &subsectors[num]
-    for each seg in segs[sub.firstline .. sub.firstline + sub.numlines):
-        line := seg.linedef
-        if line.validcount == validcount: continue
-        line.validcount := validcount
-        s1 := P_DivlineSide(line.v1.x, line.v1.y, &strace)
-        s2 := P_DivlineSide(line.v2.x, line.v2.y, &strace)
-        if s1 == s2: continue
-        divl := {line.v1.x, line.v1.y, line.v2.x - line.v1.x, line.v2.y - line.v1.y}
-        s1 := P_DivlineSide(strace.x, strace.y, &divl)
-        s2 := P_DivlineSide(t2x, t2y, &divl)
-        if s1 == s2: continue
-        if !(line.flags & ML_TWOSIDED): return false
-        front := seg.frontsector; back := seg.backsector
-        if front.floorheight == back.floorheight && front.ceilingheight == back.ceilingheight:
-            continue
-        opentop := min(front.ceilingheight, back.ceilingheight)
-        openbottom := max(front.floorheight, back.floorheight)
-        if openbottom >= opentop: return false
-        frac := P_InterceptVector2(&strace, &divl)
-        if front.floorheight != back.floorheight:
-            slope := FixedDiv(openbottom - sightzstart, frac)
-            if slope > bottomslope: bottomslope := slope
-        if front.ceilingheight != back.ceilingheight:
-            slope := FixedDiv(opentop - sightzstart, frac)
-            if slope < topslope: topslope := slope
-        if topslope <= bottomslope: return false
-    return true
-```
-
-(Sides compared with `==`, so a value of 2 ("on") differs from 0 and 1.)
-
-### P_CrossBSPNode
-
-```
-P_CrossBSPNode(bspnum) -> bool:
-    if bspnum & NF_SUBSECTOR:
-        if bspnum == -1: return P_CrossSubsector(0)       // (int)-1 as node number
-        return P_CrossSubsector(bspnum & ~NF_SUBSECTOR)
-    bsp := &nodes[bspnum]                                 // partition x,y,dx,dy used as divline
-    side := P_DivlineSide(strace.x, strace.y, bsp)
-    if side == 2: side := 0
-    if !P_CrossBSPNode(bsp.children[side]): return false
-    if side == P_DivlineSide(t2x, t2y, bsp): return true
-    return P_CrossBSPNode(bsp.children[side ^ 1])
-```
-
-(Node children are **unsigned** 16-bit; `NF_SUBSECTOR = 0x8000`. `bspnum == -1` only
-occurs for the initial call `P_CrossBSPNode(numnodes - 1)` on a map with zero nodes
-(a single subsector), which then tests subsector 0.)
-
-### P_CheckSight
-
-```
-P_CheckSight(t1, t2) -> bool:
-    s1 := index of t1.subsector.sector; s2 := index of t2.subsector.sector
-    pnum := s1*numsectors + s2
-    if rejectmatrix[pnum >> 3] & (1 << (pnum & 7)): return false
-    validcount++
-    sightzstart := t1.z + t1.height - (t1.height >> 2)        // eye at 3/4 height
-    topslope := (t2.z + t2.height) - sightzstart               // height differences, not slopes:
-    bottomslope := t2.z - sightzstart                          // "slope" at frac = 1
-    strace := {t1.x, t1.y, t2.x - t1.x, t2.y - t1.y}
-    t2x := t2.x; t2y := t2.y
-    return P_CrossBSPNode(numnodes - 1)
-```
-
-Sight is symmetric only approximately (eye height comes from `t1`). There is no
-field-of-view test here (ch 06 does that). The slopes are `dz / frac` with `frac` in
-[0, 1] along `strace`, consistent with the initial `dz` at `frac = 1`.
-
----
-
-## Quirks to preserve
-
-1. **Linedef 0 in every blockmap cell.** The leading `0` of each cell list is processed as
-   linedef 0. With validcount it is examined once per traversal, first in the first cell
-   visited; this affects the order of `spechit` and intercept insertion.
-2. **Blockmap offsets are signed int16.** Lumps larger than 32767 words produce negative
-   offsets (broken maps in the original). Do not "fix" by reading unsigned.
-3. **Head insertion** in sector and block lists: iteration order is most-recently-linked
-   first.
-4. **Infinite-height actors**: `PIT_CheckThing` ignores z except for missiles; pickups ignore
-   z completely.
-5. **Pickups before line checks**: items can be collected through a wall or across a ledge
-   when the box overlaps, even when the move then fails.
-6. **spechit overflow.** `spechit` has 8 entries and no bounds check. linuxdoom writes past
-   the array into whatever globals follow. The DOS v1.9 layout that demos depend on is
-   (as emulated by Chocolate Doom / PrBoom+, not derivable from the GPL source):
-   when `numspechit` (after increment) is 9..12, `tmbbox[numspechit-9]` is overwritten;
-   13 → `crushchange`; 14 → `nofit`; the value written is the DOS address of the line,
-   `0x01C09C98 + lineindex * 0x3E`. Beyond 14 the behavior is not emulated. A conforming
-   implementation must at least store all entries (unbounded list) and process them all in
-   reverse order; emulating the overwrite is needed only for the few demos that trigger it.
-7. **Intercepts overflow.** `intercepts[128]` has no bounds check; linuxdoom keeps writing
-   past the end (and traverses all entries). Store all intercepts (unbounded list). For DOS
-   demo compatibility, emulate the memory corruption exactly as Chocolate Doom
-   (`p_maputl.c`, `InterceptsOverrun`) does — verified against its source:
-
-   Each time an intercept is stored (in `PIT_AddLineIntercepts` and
-   `PIT_AddThingIntercepts`), let `n` = its 0-based index. If `n <= 128` nothing happens.
-   Otherwise `location := (n - 129) * 12` and three 32-bit writes are made:
-   `write(location, frac)`, `write(location + 4, isaline ? 1 : 0)`,
-   `write(location + 8, <pointer value>)` (the pointer value is not meaningful; Chocolate
-   Doom writes the host pointer — only the first two writes are reliably reproducible).
-
-   `write(loc, value)` walks this region table, in order, accumulating `offset` from 0; the
-   first region with `offset + len > loc` receives the write; later regions are untouched:
-
-   | # | len (bytes) | target | # | len | target |
-   |---|---|---|---|---|---|
-   | 1 | 4 | (none) | 12 | 4 | (none: swingx) |
-   | 2 | 4 | (none: earlyout) | 13 | 4 | (none: swingy) |
-   | 3 | 4 | (none: intercept_p) | 14 | 4 | (none) |
-   | 4 | 4 | `lowfloor` | 15 | 40 | `playerstarts` (**int16** array) |
-   | 5 | 4 | `openbottom` | 16 | 4 | (none: blocklinks) |
-   | 6 | 4 | `opentop` | 17 | 4 | `bmapwidth` |
-   | 7 | 4 | `openrange` | 18 | 4 | (none: blockmap) |
-   | 8 | 4 | (none) | 19 | 4 | `bmaporgx` |
-   | 9 | 120 | (none: activeplats) | 20 | 4 | `bmaporgy` |
-   | 10 | 8 | (none) | 21 | 4 | (none: blockmaplump) |
-   | 11 | 4 | `bulletslope` | 22 | 4 | `bmapheight` |
-
-   For a 32-bit target: `target_as_int32_array[(loc - offset) / 4] := value`.
-   For `playerstarts` (4 `mapthing_t` of five int16 each = 40 bytes, viewed as int16[20]):
-   `i := (loc - offset) / 2; arr[i] := value & 0xFFFF; arr[i+1] := (value >> 16) & 0xFFFF`.
-   "(none)" regions absorb the write with no effect.
-8. **Short-trace phantom lines** in `PIT_AddLineIntercepts` (|dx|,|dy| ≤ 16 units): lines in
-   visited cells whose infinite extension crosses the trace are registered. Affects
-   `P_SlideMove` (momentum ≤ 16 units/tic) — part of the original sliding behavior.
-9. **Things are only found in visited cells**; a thing whose centre is in an unvisited cell
-   is missed by hitscan/aim even if its box overlaps the trace. The thing's hit shape is a
-   box diagonal. When `P_PathTraverse` fails to step (neither intercept test matches) it
-   rescans the same cell, adding its things again (duplicate intercepts).
-10. **Trace start nudge** of +1 unit when the start lies exactly on a cell edge; puff
-    positions use the nudged `trace`.
-11. **Sliding**: stairstep keeps full momentum and tries y before x; `momx == 0` treated as
-    negative; `deltaangle > ANG180` "fix" adds ANG180; `secondslideline` unused; slide traces
-    ignore drop-offs. Together with the positive-only move split in `P_XYMovement` (ch 04)
-    these produce the original **wallrunning** (faster movement along some walls) and
-    direction-dependent sliding. They emerge automatically from the exact code — do not
-    special-case them.
-12. **`P_DivlineSide` horizontal bug** (`x == node.y`).
-13. **Shared `topslope/bottomslope`** between sight and aiming.
-14. **Radius attack cell range** is `damage` units, not `damage + 32` (wrap of
-    `MAXRADIUS << 16`). Bosses (cyborg, spider) immune. Uses `P_CheckSight(thing, bombspot)`.
-15. **Sky hacks**: hitscan uses the front sector's ceiling; missiles use
-    `ceilingline.backsector` (ch 04).
-16. **`P_LineOpening` on one-sided lines** leaves `opentop/openbottom/lowfloor` stale.
-    `PTR_SlideTraverse`, `PTR_AimTraverse` and `PTR_ShootTraverse` decide two-sidedness by
-    the `ML_TWOSIDED` flag, `PIT_CheckLine` by `backsector`; a line with a back side but no
-    `ML_TWOSIDED` flag blocks sliding/shots but not movement.
-17. **Telefrag only for players** except on map 30; P_TeleportMove does no line checks.
-18. **REJECT shorter than `ceil(numsectors²/8)` bytes**: the original reads past the lump
-    into zone memory. Recommended: treat missing bytes as 0 (not rejected). (Chocolate Doom
-    pads with specific zone-header bytes; only relevant to a few PWADs.)
-19. **`P_ChangeSector` gibbing** applies to anything with `health <= 0` that doesn't fit,
-    including dead players; gibbed things get radius/height 0.
-
-## Verification
-
-- Unit tests for the primitives with hand-computed values: `P_PointOnLineSide` on
-  axis-aligned and diagonal lines (on-line point → 1), `P_BoxOnLineSide` for all four
-  slope types, `P_InterceptVector` against a crossing pair,
-  `P_AproxDistance(3<<16, 4<<16) = 0x58000` (3 + 4 − 1.5 = 5.5 units).
-- Blockmap iteration: build a test map where linedef 0 is far away and verify it is still
-  passed to `PIT_*` functions once per traversal.
-- `P_PathTraverse`: for traces of random direction, compare the ordered list of
-  (line/thing, frac) passed to a recording traverser against a reference port.
-- `P_SlideMove`: replay DEMO1–DEMO4 of the IWAD (ch 13); sliding errors typically show up
-  within the first few hundred tics as a position mismatch of the player.
-- `P_CheckSight`: compare boolean results for all monster/player pairs over a few
-  hundred tics of a demo against a reference port (a mismatch shows up as monsters
-  waking at different tics).
-- RNG: count `P_Random` calls per tic during a demo and compare against the reference;
-  hitscan (4 per puff/blood), crushers (5 per damaged thing per crush tic, plus any drawn inside `P_DamageMobj`), skull/missile contact
-  (1 each) are the usual culprits.
+| vertical, y length above 0 | x at most the line's x | back |
+| | x above it | front |
+| vertical, y length below 0 | x at most the line's x | front |
+| | x above it | back |
+| horizontal, x length above 0 | y at most the line's y | front |
+| | y above it | back |
+| horizontal, x length below 0 | y at most the line's y | back |
+| | y above it | front |
+| both lengths 0 | anywhere | front |
+
+For diagonal lines, take the point's offset from the line's first point and compare two products:
+
+- product A = (y length in whole units) ⊗ (x offset)
+- product B = (y offset) ⊗ (x length in whole units)
+
+The point is in **front if B is less than A**, otherwise on the back. So a point exactly on a diagonal line is on its back.
+"In whole units" means that the plain whole number is used as a raw number.
+
+### 1.2 Side of a trace
+
+A trace (§7) and an object's diagonal (§7.2) are lines given by a start and two lengths. For these, and for a map line where a rule asks for
+this test, vertical and horizontal lines follow the table of §1.1. For diagonal ones:
+
+1. Count how many of the four numbers x length, y length, x offset and y offset are negative. If the count is odd, the point is on the back
+   if exactly one of y length and x offset is negative, otherwise in front.
+2. Otherwise compare A = ⌊y length / 256⌋ ⊗ ⌊x offset / 256⌋ with B = ⌊y offset / 256⌋ ⊗ ⌊x length / 256⌋. The point is in
+   front if B is less than A, otherwise on the back.
+
+### 1.3 Subsector of a point
+
+The map file holds a tree of dividing lines (chapter 03). Start at its last entry. Find the side of the point, go to the
+front or back branch, and repeat until the branch is a subsector. If the map has no dividing lines, it is subsector 0.
+
+The side test is that of §1.2 with one change: in step 2, use the products A and B of §1.1.
+
+The sector **at** a point means the sector of its subsector.
+
+### 1.4 Crossing fraction
+
+The crossing fraction tells how far along a trace another line crosses it: 0 at the start of the trace, raw 65536 at its end. Both
+are treated as endless, so it can be negative or above 65536. Let the trace start at (*x*, *y*) with lengths *p* and *q*, and
+the other line start at (*u*, *v*) with lengths *r* and *s*. The fraction is
+
+(⌊(*u* − *x*) / 256⌋ ⊗ *s* + ⌊(*y* − *v*) / 256⌋ ⊗ *r*) ⊘ (⌊*s* / 256⌋ ⊗ *p* − ⌊*r* / 256⌋ ⊗ *q*)
+
+If the divisor is 0, the fraction is 0.
+
+### 1.5 Opening of a line
+
+For a line with a back side, the **upper edge** is the lower of the two sectors' ceilings, the **lower edge** is the higher of
+their floors, and the **lower floor** is the lower of their floors. The **opening height** is upper edge minus lower edge and can be negative.
+
+A line without a back side has an opening height of 0. Its edges aren't calculated: a rule that reads them gets the **last
+opening**, the edges of the line looked at most recently by anyone. This is an original mistake that must be kept. It matters only for
+lines that are flagged two-sided but have no back side.
+
+## 2. Blocks and object lists
+
+The level is covered by the blockmap, a grid of blocks of 128 × 128 units. This chapter calls a block a **cell**, because "blocks" is also what walls do. Its origin, its number of columns and rows, and the list of lines for each
+cell come from the map file (chapter 03). The column of a point is its x minus the origin's x, divided by 128 units and
+rounded down; the row is the same with y. Positions left of or below the origin give negative numbers. A cell outside the grid contains nothing.
+Cells are numbered row × columns + column.
+
+**Lines of a cell** are visited in the order of the cell's list. The list is used as stored, including its first entry. That entry is
+normally 0, so **line 0 belongs to every such cell**. This is an original mistake that must be kept. Within one position check, one
+trace or one sight check, every line is tested at most once, the first time it comes up.
+
+**Objects of a cell.** An object belongs to the one cell that contains its center, however large it is.
+
+- **Linking** puts an object at the **front** of two lists: the objects of the cell and the objects of the sector at its position. So the most recently linked object is
+  visited first. An object with the flag "not in blockmap" has no cell, one with "not in sector list" isn't in a sector's list. An object
+  outside the grid isn't in any cell and can't be hit or touched. Linking also stores which subsector and sector the object is in,
+  for every object.
+- Every successful move, teleport and creation links the object anew, even if it stays in the same cell.
+- When a cell's objects are visited, the next one is looked up only **after** the current one was dealt with. It is whatever object now follows the
+  current one in the list that the current one is in. If the current object was just linked to another cell, the visit goes on with
+  the objects behind it there. If it was linked anew in the same cell, it is now at the front, and the objects behind it are visited again.
+  If it was removed or unlinked, the visit goes on with the object that followed it when it left.
+- Objects are not remembered as visited. They can come up more than once.
+
+## 3. Position check
+
+A position check asks whether an object could stand at a place. The place need not be where it is now. The check doesn't move the object, but it has side
+effects: items are picked up, and missiles and charging lost souls hit. Moves make this check, and so do height adjustments (§12), monsters that come back to
+life, arch-viles and players' starting places (chapters 04 and 06).
+
+The object's **square** reaches from its place by its radius to each side.
+
+### 3.1 Course
+
+1. The object becomes the checked object. Found floor and found low floor become the floor height of the sector at the place, found
+   ceiling its ceiling height. The ceiling line becomes none and the count of touched lines 0.
+2. If the object has the flag "no clipping", the place is free. Nothing else happens.
+3. **Objects.** Widen the square by 32 units on each side. Go through the cells from the one that contains its low edge to the one
+   that contains its high edge, on each axis: columns from low to high and, within each column, rows from low to high. Test every object (§3.2).
+   The first one that blocks ends the check: the place is blocked, and no line is tested.
+4. **Lines.** Go in the same order through the cells from low to high edge of the square itself. Test every line (§3.3).
+   The first one that blocks ends the check: the place is blocked. Heights and touched lines found until then stay.
+5. Otherwise the place is free.
+
+A border between two cells belongs to the higher cell. Because objects come before lines, an item can be picked up through a wall and
+also if the move then fails.
+
+### 3.2 Touching another object
+
+An object is ignored if any of these is true:
+
+- it has none of the flags solid, pickup and shootable;
+- its distance from the place, in x or in y, is at least both radii together;
+- it is the checked object itself.
+
+Height plays no role, except for missiles: you can't walk over or under anything, and items are picked up at any height.
+Otherwise the first of these cases that applies counts. The first two are about the flags of the object being checked, the last two about the other object.
+
+**Charging.** A lost soul in its charge hits whatever it touches, also an item or a decoration. Damage is roll 8 × its type's damage, with the lost soul as
+both cause and attacker. After that the checked object loses the flag charging, its momentum x, y and z become 0, and it enters its type's
+idle state. The place is blocked. The checked object is normally the lost soul. But if the damage woke the victim and the victim took a step, the
+checked object is now the **victim** (§0.2): it is stopped and sent back to its own idle state, and the lost soul keeps its charge
+for now. An original mistake that must be kept.
+
+**Missile.** In this order:
+
+1. If the missile's bottom is above the object's top, or its top is below the object's bottom, the object is ignored. Equal
+   heights count as a hit. Top is z plus the current height.
+2. If the missile has a shooter (its target) and the object is of the same type as the shooter, or one of them is a baron and
+   the other a hell knight: the shooter itself is ignored. If the object isn't a player, the place is blocked without
+   damage and without a draw. A player's missile does hurt another player. A patch can switch on infighting (chapter 15); then this step only ignores the shooter.
+3. If the object isn't shootable, the place is blocked if it is solid. Otherwise it is ignored.
+4. Otherwise it takes damage roll 8 × the missile type's damage, with the missile as cause and its shooter as attacker. The place is blocked.
+
+**Pickup.** If the other object has the flag pickup: if the checked object had the flag "picks up items" when the check
+began, it touches the item (chapter 07). The place is blocked if the item was solid before that.
+
+**Anything else.** The place is blocked if the other object is solid.
+
+### 3.3 Touching a line
+
+A line is touched if the square overlaps the line's box by more than a common border (right edge above the box's left, left edge below the box's right, and
+the same with top and bottom) and, for a diagonal line, two opposite corners of the square lie on different sides (§1.1). For a rising
+line these are the top left and bottom right corners, for a falling line the top right and bottom left ones.
+
+For a touched line:
+
+1. Without a back side it blocks.
+2. Unless the checked object is a missile, a line with flag 1 blocks. A line with flag 2 also blocks, if the object doesn't belong to a player.
+3. Otherwise take its opening. If the upper edge is below the found ceiling, it becomes the found ceiling, and this line
+   becomes the ceiling line. If the lower edge is above the found floor, it becomes the found floor. If the lower floor is below
+   the found low floor, it becomes the found low floor.
+4. If its line special isn't 0, it is added at the end of the touched lines and the count goes up by 1. With more than 8 touched lines, §14.1 applies.
+
+## 4. Moving
+
+### 4.1 May it move?
+
+An attempt to move an object to a place goes as follows. If it fails, the object stays where it is with all its values,
+apart from the side effects of the position check.
+
+1. "Would fit" becomes no.
+2. Make the position check for the place. If it is blocked, the move fails.
+3. An object with the flag "no clipping" skips the rest of this list and moves. "Would fit" stays no.
+4. If found ceiling minus found floor is less than the object's height, the move fails.
+5. "Would fit" becomes yes.
+6. The move fails if found ceiling minus the object's z is less than its height: it would have to come down first.
+7. The move fails if found floor minus the object's z is more than 24 units. A step of exactly 24 units is allowed.
+8. The move fails if found floor minus found low floor is more than 24 units, unless the object has the flag "crosses ledges" or "floats".
+   So monsters don't walk off high ledges.
+
+Rules 6 and 7 don't apply to an object with the flag teleporting.
+
+### 4.2 The move
+
+The object leaves its lists. Its floor below and ceiling above become the found floor and found ceiling, its x and y the place,
+and it is linked there. Its z doesn't change here. Chapter 04 lifts or lowers it later.
+
+### 4.3 Crossing lines
+
+Unless the object has the flag teleporting or "no clipping", the touched lines are now checked, **from the last touched to the first**. For each:
+
+1. The count of touched lines goes down by 1.
+2. If the object's current position and its position before the move are on different sides of the line (§1.1), and the line
+   special isn't 0 at this moment, the object crosses it: the rule for walking over lines in chapter 08 applies, with the side
+   that the object came from.
+
+When the count is 0 and nothing is left to check, it is lowered once more. So after every successful move of such an
+object the **count of touched lines is −1**, also if it touched none.
+
+A teleport placement that a crossed line tries to make sets the count to 0, even if the placement fails (§5). Then the remaining touched lines are not
+checked, and the count again ends at −1.
+
+If the move fails, the count stays as the position check left it, 0 or more. The same is true for a successful move of an object
+with the flag teleporting or "no clipping". It is not reset at the start of a level, and is 0 when the program starts. The state check reads it (chapter 14).
+
+## 5. Teleport placement
+
+This puts an object directly at a place (chapter 08 says when). Walls, heights and the flag "no clipping" play no role.
+
+1. Do step 1 of the position check (§3.1) for the place.
+2. Go through the cells of the widened square in the same order as in §3.1 step 3. Ignore an object that isn't shootable, whose distance in x or in y is at
+   least both radii together, or that is the arriving object itself. Anything else is in the way:
+   - If the arriving object doesn't belong to a player and the map number isn't 30, the placement fails at once. The object stays where it
+     was. The number 30 counts in every game.
+   - Otherwise the object in the way takes 10000 damage, with the arriving object as cause and attacker. The search goes on.
+3. The object moves as in §4.2, with the floor and ceiling of the sector at the place. No lines are crossed, and the count of touched lines is 0.
+
+Its z doesn't change here.
+
+## 6. Sliding
+
+When a player's move is blocked (chapter 04), the player slides along the wall. The rule uses the player's full momentum, even if the blocked move was only half of it.
+All steps read the momentum and position as they are at that moment.
+
+**One try:**
+
+1. **Find the wall.** Take the player's square. On each axis the **leading** edge is the high one if the momentum on that axis is above 0, otherwise the
+   low one, also for momentum 0. The other edge is the **trailing** one. Make three traces for lines only (§7), each as long as the momentum in x
+   and y, starting from the corners
+   - leading x, leading y
+   - trailing x, leading y
+   - leading x, trailing y
+
+   Each trace goes through its crossings until the first line that blocks:
+   - A line not flagged two-sided blocks if the player's **center** is on its front (§1.1). Seen from the back it is ignored.
+   - A line flagged two-sided blocks if the opening height is less than the player's height, if the upper edge minus the player's
+     z is less than the height, or if the lower edge minus the player's z is more than 24 units. Otherwise it is ignored.
+
+   The wall is the blocking line with the smallest crossing fraction of the three. If two are equal, the earlier trace wins.
+2. If no line blocks, **stairstep** (below) and end.
+3. **Move up to the wall.** Subtract raw 2048 from the fraction. If the result is above 0, try to move (§4) by momentum x ⊗ result and
+   momentum y ⊗ result. If that fails, stairstep and end. If the result is 0 or less, go on without a move.
+4. **Remainder.** The remainder is raw 65536 minus the original fraction. If it is 0 or less, end. The momentum stays as it was.
+5. **Turn along the wall.** Multiply both momentum values by the remainder (⊗). This is the **rest**.
+   - At a horizontal wall the rest's y becomes 0.
+   - At a vertical wall its x becomes 0.
+   - At a diagonal wall: the **wall angle** is the angle from (0, 0) to the wall's lengths (chapter 02), plus 180° if the player's center is on the wall's
+     back (§1.1). The **turn** is the angle from (0, 0) to the rest, minus the wall angle. If the turn, unsigned, is more than 180°, add 180° to it. Then the new
+     length is (distance of chapter 02 §6 of the rest) ⊗ (cosine of the turn). The new rest is that length along the wall angle, as in chapter 00.
+     The cosine is taken from the table by the angle without its lowest 19 bits.
+6. The rest becomes the player's momentum x and y. Try to move by it. If that works, end.
+7. Otherwise start again at step 1 with the new momentum. After the **second** failed try, stairstep and end.
+
+**Stairstep:** try to move by the full momentum y only. If that fails, try to move by the full momentum x only. The momentum itself doesn't change.
+
+Every successful move in here crosses lines as in §4.3. A trace ignores ledges. Running faster along some walls follows from these rules and
+needs no rule of its own.
+
+## 7. Traces
+
+A trace (also called a path) is a straight line from a start to an end. It finds the lines, or the lines and objects, that it crosses, and hands them to the rule that
+made it, nearest first. Sliding, aiming, shots and the use button make traces.
+
+### 7.1 Walking through the grid
+
+First, if the start's x lies exactly on a border between columns (the raw distance from the grid's origin divides evenly by 128 units), the start moves
+by 1 unit to higher x. The same holds for y and rows. The end stays, so the lengths are measured from the moved start.
+
+The walk starts in the cell of the start and looks for the cell of the end. It keeps two **guides**. Let *X*₁, *Y*₁ be the start and *X*₂, *Y*₂ the end, measured from the
+grid's origin. All cell positions are fixed-point numbers: *X*₁ in cells is ⌊*X*₁ / 128⌋.
+
+- The **row guide** tells in which row the trace reaches the next border between columns. It starts at *Y*₁ in cells + part ⊗ rate, where
+  the rate is (*Y*₂ − *Y*₁) ⊘ |*X*₂ − *X*₁|. The part is what is left to the border in walking direction: the fraction of *X*₁ in cells
+  (its lowest 16 bits) when the end's column is lower, and raw 65536 minus that fraction when it is higher. If both columns are the same, the part is 1 and the rate 256, both fixed-point.
+- The **column guide** is the same with x and y exchanged.
+
+At each step:
+
+1. Collect the crossings with the lines of the cell, in their order. Then, if the trace looks for objects, those with the objects of the cell, in their order.
+2. If this is the cell of the end, the walk is over.
+3. If the row guide, rounded down to a whole number, is the current row: add its rate to the row guide and go one column toward the end's column.
+4. Otherwise, if the column guide, rounded down, is the current column: add its rate to the column guide and go one row toward the end's row.
+5. Otherwise stay. The next step visits the same cell again. Its lines are not tested again, but its objects are collected **again**.
+
+The walk is over after 64 steps at the latest. What was found until then counts.
+
+### 7.2 What is crossed
+
+**A line** is crossed if two points are on different sides:
+
+- If the trace is longer than 16 units in x or in y (in either direction): the line's two points, by the side of the trace (§1.2).
+- Otherwise: the trace's start and end, by the side of the line (§1.1). Such a short trace also finds lines that it would only cross if they were
+  longer. An original mistake that must be kept.
+
+**An object** is crossed if two opposite corners of its square (its position ± its current radius) are on different sides of the trace (§1.2). These are the
+top left and bottom right corners if the trace's two lengths have the same sign (0 counts as positive) and are **not equal**. Otherwise they are
+the bottom left and top right ones. The crossing is measured with the line from the left to the right corner of the two. Objects are found only if their center is in a visited cell,
+even if their square reaches into the trace.
+
+For both, take the crossing fraction (§1.4). If it is negative, the crossing is dropped. Otherwise it is kept, in the order of finding. With very many
+crossings, §14.2 applies.
+
+### 7.3 Going through the crossings
+
+After the walk, the crossings are handed over by rising fraction. With equal fractions, the one found first comes first. So in the same cell a line comes before
+an object. Crossings with a fraction above 65536 are never handed over. The rule that made the trace can stop it at any crossing.
+
+## 8. Aiming
+
+Aiming looks from an object along an angle over a range for something to shoot at, and gives a vertical **slope**: rise per unit of
+distance. It makes no draw and hurts nobody.
+
+- The trace goes from the object's x and y for (range in whole units) × (table entry), in x with the cosine and in y with the
+  sine (chapter 00). This is a plain multiplication of whole numbers. It looks for lines and objects.
+- The **shot height** is the shooter's z, plus half its height rounded down, plus 8 units.
+- The last shot range becomes the range and the last aimed object none.
+- The **window** of possible slopes goes from raw −40960 to 40960 (5/8 up and down).
+
+At each crossing, the distance is range ⊗ fraction.
+
+**A line** stops the trace if it isn't flagged two-sided, or if the lower edge of its opening is at or above the upper edge. Otherwise it narrows the window:
+
+- If the two floors differ, the slope (lower edge − shot height) ⊘ distance becomes the window's bottom if it is higher.
+- If the two ceilings differ, the slope (upper edge − shot height) ⊘ distance becomes the window's top if it is lower.
+- If the top is now at or below the bottom, the trace stops.
+
+A line flagged two-sided without a back side uses the last opening (§1.5) and is treated as if floors and ceilings differ.
+
+**An object** is ignored if it is the shooter or isn't shootable. Otherwise work out the slopes to its top (z + height) and to its bottom (z), each minus the shot
+height, ⊘ distance. It is ignored if the top slope is below the window's bottom or the bottom slope above the window's top. Otherwise it is the
+last aimed object, whoever it is, and the trace stops. The slope of the aim is the middle of the part that lies in the window: limit the top slope to
+the window's top and the bottom slope to the window's bottom, add both, and divide by 2 (toward zero).
+
+If no object was found, the slope is 0. An aim without a shooter acts as if an object of height 0 stood at x 0, y 0, z 0.
+
+## 9. Shots
+
+A shot of a bullet, pellet, fist or chainsaw has a shooter, an angle, a range, a slope and a damage. Trace and shot height are the same as for aiming. The last shot range becomes
+the range. The last aimed object doesn't change.
+
+At each crossing, the distance is again range ⊗ fraction.
+
+**A line:**
+
+1. If its line special isn't 0, the rule for shooting lines applies (chapter 08). This happens for every line the shot reaches, also if it then flies on.
+2. The line is hit if one of these is true:
+   - It isn't flagged two-sided.
+   - Its floors differ, and (lower edge − shot height) ⊘ distance is above the slope.
+   - Its ceilings differ, and (upper edge − shot height) ⊘ distance is below the slope.
+
+   A line flagged two-sided without a back side uses the last opening, and both comparisons are made. A slope equal to an edge doesn't hit.
+3. If it isn't hit, the shot flies on. If both heights are the same on both sides, it always does, also above the ceiling or below the floor.
+4. If it is hit, the shot ends. The **hit point** is taken 4 units closer. If the line's **front** sector has the sky as its ceiling, there
+   is no puff if the hit point is above that ceiling, or if the line has a back side whose sector also has the sky as ceiling. In every other case there is a bullet puff at
+   the hit point (chapter 04).
+
+**An object** is ignored if it is the shooter or isn't shootable. With the slopes to its top and bottom as in §8, it is also ignored if the top slope is below the shot's
+slope or the bottom slope above it. Otherwise the shot ends here:
+
+1. The hit point is taken 10 units closer. If the object has the flag "no blood", create a bullet puff there, otherwise blood for the shot's damage (chapter 04).
+2. If the damage isn't 0, the object takes it, with the shooter as both cause and attacker.
+
+**Hit point.** Its fraction is the crossing fraction minus (4 or 10 units) ⊘ range, and can be negative. Its x is the trace's start x + (x length ⊗ this fraction), and y likewise. The start
+is the moved one of §7.1. Its z is the shot height + slope ⊗ (this fraction ⊗ range).
+
+## 10. Using
+
+When a player presses the use button (chapter 04), a trace for lines only goes 64 units from the center of the body along its angle, with end points as in §8. At each crossing:
+
+- **A line without a line special:** if its opening height is 0 or less, the player's body makes the sound `noway` and the trace stops. Otherwise it goes on, also
+  through an opening that is too small to walk through. The flag two-sided doesn't matter here.
+- **A line with a special:** the player uses it (chapter 08), from the side on which the body's center is (§1.1). The trace stops, whether the use had an effect or not.
+
+## 11. Blasts
+
+A blast has an exploding object, someone to blame, and a strength in whole units.
+
+Go through the cells from the one that contains the exploding object's position minus the strength to the one that contains it plus the strength, on each axis: **rows** from low to
+high and, within each row, columns from low to high. This range isn't widened by the victims' size. For every object in these cells:
+
+1. Ignore it if it isn't shootable, or if it is a cyberdemon or a spider mastermind.
+2. Its blast distance is the larger of its x and y distance from the exploding object, minus its current radius, in whole units rounded down, and at least
+   0. Height plays no role. If the blast distance is at or above the strength, ignore it.
+3. If the **object** can see the exploding object (§13), it takes damage: strength minus blast distance. The exploding object is the cause and the one to blame is the attacker.
+
+The exploding object and the one to blame are not spared.
+
+## 12. Floors and ceilings that move
+
+When chapter 08 changes the height of a floor or ceiling, it makes this **squeeze check**: all objects near the sector are adjusted. The rule is told whether the movement **crushes**, and answers whether
+something **doesn't fit**. Chapter 08 may then put the height back and apply this rule a second time, with all its effects.
+
+**Which objects.** Each sector has a fixed range of cells, its block range, worked out when the level starts (chapter 03). It covers the box around the sector's lines,
+widened by 32 units.
+
+Go through these cells, columns from low to high and, within each, rows from low to high. Every object in them is treated, also if it stands in another sector. Objects with the flag
+"not in blockmap", such as missiles, puffs and blood, are not.
+
+**For each object:**
+
+1. Note whether it stands on the floor: its z is equal to its floor below. Make the position check (§3) for its current position, with all side
+   effects. The result, free or blocked, is ignored. Its floor below and ceiling above become the found floor and found ceiling. If the check was blocked by an object, no
+   lines were tested, so these are the heights of its own sector only.
+2. If it stood on the floor, its z becomes its floor below. Otherwise, if its top is above its ceiling above, it is lowered until the top touches it.
+3. If ceiling above minus floor below is at least its height, it fits and nothing else happens.
+4. If its health is 0 or less, it is squashed: it enters the state `crushed remains`, loses the flag solid, and its height and radius become 0. This also
+   happens to dead players. (Version 1.2 leaves it solid.)
+5. Otherwise, if it has the flag dropped, it is removed.
+6. Otherwise, if it isn't shootable, nothing happens.
+7. Otherwise something **doesn't fit**. If the movement crushes and the level clock divides evenly by 4, the object takes 10 damage without cause and attacker. Then create
+   blood at its x and y and at its z plus half its height (toward zero, with the height it has after the damage). The blood's momentum x becomes spread 12, then its
+   momentum y becomes spread 12. This blood is not changed by the usual rules for blood from a shot: no shorter duration, no momentum z, no state by damage.
+
+Only case 7 makes the answer "doesn't fit". Squashed, dropped and other objects never stop a floor or ceiling. The moving blood can cross lines like a monster (chapter 08).
+
+## 13. Sight
+
+Whether one object, the **viewer**, can see another, the **seen** one. There is no field of view here; chapter 06 adds it where needed. Sight isn't
+always mutual, because the eye height belongs to the viewer.
+
+### 13.1 The table of hidden sectors
+
+The map file has a table with one bit for each pair of sectors (chapter 03). The number of the bit is viewer's sector × number of
+sectors + seen object's sector, counted from the lowest bit of the first byte. If it is set, the answer is no and nothing else is checked. The
+sectors are those in which the objects were last linked (§2).
+
+If the table is too short, chapter 03 gives the values of the missing bytes.
+
+### 13.2 The line of sight
+
+The **eye height** is the viewer's z plus its height minus a quarter of its height (rounded down). The **window** goes from the seen object's bottom to its top, both minus the
+eye height. The **sight line** goes from the viewer's x and y to the seen object's.
+
+Sight visits subsectors by the tree of dividing lines (§1.3), from its last entry on. At each dividing line, find the side of the viewer by the **sight side test** below, where "on the line"
+counts as front. Visit that branch. If the seen object has the same side, the other branch is left out. If it is on the other side or exactly on the line, the
+other branch is visited too. If the map has no dividing lines, only subsector 0 is visited.
+
+In each visited subsector, test the lines of its wall pieces. Each line counts once:
+
+1. The sight line doesn't cross it if both points of the line have the same side of the sight line, or if viewer and seen object have the same side of
+   the line. Use the sight side test; "on the line" is a side of its own.
+2. A crossed line without a back side, or not flagged two-sided, blocks the sight.
+3. A crossed line whose sectors have the same floor and the same ceiling height doesn't matter.
+4. Otherwise, if the higher floor is at or above the lower ceiling, it blocks the sight.
+5. Otherwise take the crossing fraction (§1.4) along the sight line. If the floors differ, (higher floor − eye height) ⊘ fraction becomes the window's bottom if it
+   is higher. If the ceilings differ, (lower ceiling − eye height) ⊘ fraction becomes the window's top if it is lower. If the top is now at or
+   below the bottom, the sight is blocked.
+
+If no line blocks, the viewer sees the object. The window is compared only in step 5, so an object of height 0 can be seen if no such line is in between. The order in which lines are tested makes no difference.
+Sight doesn't change the last opening.
+
+### 13.3 Sight side test
+
+It gives front, back or on the line.
+
+- **Vertical line:** on the line if the point's x equals the line's x. Otherwise the table of §1.1.
+- **Horizontal line:** on the line if the point's **x** equals the line's **y**, an original mistake that must be kept. Otherwise the table of §1.1, so
+  a point that is really on the line counts as below it.
+- **Diagonal line:** take the two lengths and the point's two offsets from the first point in whole units, each rounded down. Compare A = y length × x offset with B = y offset × x length, as plain whole numbers that wrap
+  at 32 bits. Front if B is less than A, on the line if they are equal, otherwise back.
+
+A line of length 0 counts as vertical.
+
+In version 1.2, sight works differently (chapter 16, sight).
+
+## 14. Two overflows
+
+The original kept touched lines and crossings in lists of fixed length and didn't check whether they were full. What came after the end changed other values. Both are
+original mistakes that must be kept, with exactly these effects. Nothing gets lost: all touched lines and all crossings are still used as usual.
+
+### 14.1 More than 8 touched lines
+
+Each touched line from the 9th on writes the number `0x01C09C98` + 62 × (line number in the map), taken as raw, to one place, when it is added to the touched lines:
+
+| Touched line | Effect |
+|---|---|
+| 9th | the top edge of the checked square becomes this number |
+| 10th | its bottom edge |
+| 11th | its left edge |
+| 12th | its right edge |
+| 13th | if this position check is part of moving a floor or ceiling (§12): from now until that rule ends, the movement crushes, also for the current object |
+| 14th | in the same case: everything that was found not to fit so far is forgotten. The answer is "doesn't fit" only if case 7 of §12 happens again later |
+| 15th and later | none |
+
+The changed edges count for all further lines of this position check, for the box and for the corners. The cells to visit and the place stay the same.
+
+### 14.2 More than 129 crossings
+
+The crossings of one trace are counted in the order in which they were found. From the 130th on, they change other values at the moment they are found. **Kind** is 1 for a line and 0 for an object. Values are raw.
+
+| Crossing | Effect |
+|---|---|
+| 131st | the lower edge of the last opening becomes the kind |
+| 143rd | the slope that a player's gun found with its last aim (chapter 07) becomes the kind. It counts for the remaining pellets of the same shot |
+| 144th to 147th | the starting places of the players change, see below |
+| 148th | the grid's number of columns becomes the kind |
+| 149th | the grid's origin x becomes the crossing fraction, its origin y the kind |
+| 150th | the grid's number of rows becomes the crossing fraction |
+| all others | none |
+
+The grid values count at once, also for the rest of the current walk, which keeps its cell numbers, its end cell and its guides. They stay until a level is loaded. Then:
+
+- The lists of objects and lines keep their cell **numbers**. A column and row now lead to another number, row × columns + column. Cells outside the new grid contain nothing.
+- If an object leaves its list while it is first in it, the object behind it becomes the first object of the cell in which the leaving object's **current position** now lies. If that
+  position is outside the grid, no cell changes. Usually this is the same cell. After such an overflow it can be another one, and the old cell then still starts with the object that left.
+- The cell range of each sector (§12) stays as it was worked out.
+- The grid on the automap uses the new origin.
+
+The starting place of a player consists of five 16-bit numbers: x, y, angle, type and options (chapter 03). They matter when a player is reborn. **Low** and **high** are the lower and upper
+16 bits of the crossing fraction, as signed numbers.
+
+| Crossing | Player number | What changes |
+|---|---|---|
+| 145th | 0 | angle = low, type = high, options = kind |
+| | 1 | x = 0 |
+| 146th | 1 | type = low, options = high |
+| | 2 | x = kind, y = 0 |
+| 147th | 2 | options = low |
+| | 3 | x = high, y = kind, angle = 0 |
+
+In the original, a few more values get a memory address, which has no defined value: with the 131st crossing the upper edge of the last opening; with the 144th x and y of player 0;
+with the 145th y and angle of player 1; with the 146th angle and type of player 2; with the 147th type and options of player 3. Leave these unchanged.
+
+## 15. Checks
+
+1. A point exactly on a line that runs north is on its back, on one that runs south in front, on one that runs east in front, on one that runs west on
+   its back, and on a diagonal line on its back.
+2. A player can climb a step of 24 units, but not one of 24 units and raw 1. A monster can't walk down a ledge of more than 24 units.
+3. A player, 32 units wide, doesn't touch walls that are exactly 32 units apart when centered between them. Any closer, and they block.
+4. Walking against a wall at a slant, the player keeps moving along it. Walking straight against a horizontal or vertical wall, the player stops.
+5. A player can pick up an item on a narrow, high pillar by walking against the pillar.
+6. After a successful walk of any normal object the count of touched lines is −1. After a blocked move it is 0 or more.
+7. If two objects stand in the same cell, the one that moved last is tested first.
+8. A player who arrives by teleport on a monster kills it. A monster can't teleport onto another object, except on map 30.
+9. A shot into an open sky leaves no puff. A puff on a wall makes four draws, besides those for damage and spread.
+10. A rocket that explodes next to a cyberdemon doesn't hurt it by its blast. A monster behind a wall isn't hurt by a blast.
+11. A door that closes on a corpse turns it into crushed remains and closes fully. One that closes on a dropped clip removes the clip.
+12. A crushing ceiling hurts an object only on every fourth tic.

@@ -1,38 +1,34 @@
-# 17 — Override: NOIR (black and white, only red survives)
+# 17 — Override: Noir (black and white, only red survives)
 
 This chapter changes the look. Where it differs from chapters 01–16, **this chapter wins**;
-everything it does not mention stays as specified there. It always applies (no option). Game
-state is not affected: state hashes are those of the unchanged game.
+everything it does not mention stays as specified there. It always applies (no option). The game
+state is not affected: the state check gives the same lines as the unchanged game.
 
 ## 17.1 Palette
 
-Every palette that is set (`I_SetPalette`, chapter 09 §2.7: all 14 `PLAYPAL` palettes, in levels
-and on every other screen) is converted entry by entry, **before** gamma correction and the
-`& 0xFC` step. `r, g, b` are the bytes from `PLAYPAL`; integer math:
+Every palette that is shown (all 14 in `PLAYPAL`, in levels and on every other screen) is converted color by color,
+**before** the brightness correction and the clearing of the lowest two bits (chapter 09).
 
-```
-if r >= 80 and r >= 2*g and r >= 2*b:                  // red survives
-    (r, g, b) := (r, g >> 2, b >> 2)
-else:
-    y := (77*r + 150*g + 29*b) >> 8                    // grey
-    if y < 128: y := (y*y) >> 7                        // more contrast
-    else:       y := 255 - (((255-y)*(255-y)) >> 7)
-    (r, g, b) := (y, y, y)
-```
+Red, green and blue are the bytes from `PLAYPAL`. All divisions round down.
 
-Palette indices, colormaps and all drawing stay as they are. The palette written by `-framedump`
-and the colours in `-videoout` are the converted ones. The damage palettes are tinted red, so
-more of their entries pass the red test: the screen bleeds colour when the player is hit.
+- **Red survives.** If red is at least 80, at least twice green and at least twice blue, red stays, and green and blue are each divided by 4.
+- **Everything else turns grey.** Its brightness is *y* = (77 × red + 150 × green + 29 × blue) ÷ 256. For more contrast, the grey value is
+  *y*² ÷ 128 if *y* is below 128, otherwise 255 − (255 − *y*)² ÷ 128, with the division rounded down before subtracting. Red, green
+  and blue all get this value.
+
+Palette numbers, light tables and all drawing stay as they are. The palette written by `-framedump`
+and the colors in `-videoout` are the converted ones. The palettes for damage are tinted red, so
+more of their colors pass the red test: the screen bleeds color when the player is hit.
 
 ## 17.2 Deeper shadows
 
-Wherever the renderer computes a light number from a sector's light level,
-`(lightlevel >> LIGHTSEGSHIFT) + extralight`, subtract 2, before any wall-orientation change and
-before clamping to 0..LIGHTLEVELS−1. The places are: walls, masked middle textures, floors and
-ceilings, sprites, and the player's weapon sprites. Full-bright frames, fixed colormaps, the sky
-and the fuzz effect are unchanged.
+Wherever the renderer works out a light level number from the light of a sector, that is the sector's light divided by 16, rounded down,
+plus the player's extra light, subtract 2. Do this before the correction for walls that run along an axis, and
+before limiting the number to the range 0 to 15. It applies to walls, see-through middle textures, floors and
+ceilings, objects, and the player's weapon pictures. Full-bright pictures, fixed light tables, the sky
+and the shadow effect are unchanged.
 
 ## 17.3 Verification
 
-- The state hash of every demo is the same as without this chapter.
-- `(255,255,255)` stays white, `(0,0,0)` black, `(255,0,0)` pure red, `(0,255,0)` becomes grey 168.
+- The state check of every recording gives the same lines as without this chapter.
+- Red, green, blue (255, 255, 255) stays white, (0, 0, 0) black and (255, 0, 0) pure red. (0, 255, 0) becomes grey 168.

@@ -1,558 +1,357 @@
-# 12 — Demos and savegames
+# 12 — Recordings and saved games
 
-Source files: `g_game.c` (demo recording/playback, savegame header, load/save driver),
-`p_saveg.c` (archive/unarchive of players, world, thinkers, specials), `d_main.c`
-(command-line wiring). Conventions: `00-conventions.md`. Game loop context: chapter 01.
+A **recording** (demo) holds the commands of all players, tic by tic. Played back from the same start, they lead to the same game. A **saved game**
+holds the state of a level at one moment.
 
-All multi-byte values in both formats are **little-endian** (the original simply wrote
-i386 memory). Structure layouts below are the 32-bit gcc/i386 layout of linuxdoom-1.10
-(4-byte `int`, enums and `boolean`; 4-byte pointers; natural alignment).
+Both formats store numbers with the lowest byte first, unless a table says otherwise.
 
----
+## 1. Format of a recording
 
-## 1. Demo lump format
+### 1.1 Header, 13 bytes
 
-### 1.1 Header (13 bytes)
+| Offset | Content |
+|---|---|
+| 0 | version, 109 |
+| 1 | skill, 0 to 4 |
+| 2 | episode, 1 to 4; 1 in Doom II |
+| 3 | map |
+| 4 | deathmatch: 0 no, 1 yes, 2 the second deathmatch mode (chapter 01) |
+| 5 | monsters come back to life: 0 no, anything else yes |
+| 6 | fast monsters: 0 no, anything else yes |
+| 7 | no monsters: 0 no, anything else yes |
+| 8 | number of the local player, 0 to 3 |
+| 9 to 12 | for each player 0 to 3: whether the player is in the game |
 
-| Offset | Size | Field | Written from (`G_BeginRecording`) | Read into (`G_DoPlayDemo`) |
-|---|---|---|---|---|
-| 0 | 1 | version | `VERSION` (110 linuxdoom; 109 DOS v1.9) | must equal `G_VanillaVersionCode()` (109 for 1.9/Ultimate; §1.3, ch16 §16.5.18) |
-| 1 | 1 | skill | `gameskill` (0..4) | local `skill` |
-| 2 | 1 | episode | `gameepisode` (1..4; 1 for DOOM II) | local `episode` |
-| 3 | 1 | map | `gamemap` | local `map` |
-| 4 | 1 | deathmatch | `deathmatch` (0, 1, 2) | `deathmatch` |
-| 5 | 1 | respawn | `respawnparm` | `respawnparm` |
-| 6 | 1 | fast | `fastparm` | `fastparm` |
-| 7 | 1 | nomonsters | `nomonsters` | `nomonsters` |
-| 8 | 1 | consoleplayer | `consoleplayer` | `consoleplayer` |
-| 9..12 | 4 | playeringame[0..3] | `playeringame[i]` (0/1) | `playeringame[i]` |
+The **local player** is the one who is controlled on the computer that records or plays (chapter 11).
 
-### 1.2 Body and end marker
+### 1.2 Commands
 
-The body is a sequence of tics. For each game tic, for each player `i = 0..3` **with
-`playeringame[i]`** in index order, 4 bytes:
+After the header come the commands: for every tic, and within it for every player in the game in order of number, 4 bytes.
 
-| Byte | Field | Encoding |
-|---|---|---|
-| 0 | `forwardmove` | int8 |
-| 1 | `sidemove` | int8 |
-| 2 | `angleturn` | high byte: written `(uint8)((angleturn + 128) >> 8)` (arithmetic shift); read back as `angleturn := (int16)(byte << 8)` |
-| 3 | `buttons` | uint8, verbatim (including `BT_SPECIAL` commands) |
+| Byte | Content |
+|---|---|
+| 0 | forward, signed |
+| 1 | sideways, signed |
+| 2 | turn: the upper byte of the 16-bit turn value. The lower byte counts as 0 |
+| 3 | buttons, all 8 bits, also for pausing and saving (chapter 01) |
 
-`consistancy` and `chatchar` are not stored. The stream ends with a single byte `0x80`
-(`DEMOMARKER`), checked **at the position where the next player's `forwardmove` would
-be** — i.e. a `forwardmove` of −128 is indistinguishable from the end marker.
+The consistency value and the chat character of a command are not stored.
 
-Total length = 13 + 4 · (number of players) · (number of tics) + 1.
+### 1.3 End
 
-### 1.3 Version compatibility
+The byte `0x80` ends the recording. It is recognized only where the first byte of a command would be. A forward value of −128 therefore also
+ends it. If the marker is missing, the end of the file counts as the marker.
 
-linuxdoom-1.10 accepts only version byte 110 and rejects (prints "Demo is from a different
-game version!" and does nothing else) the 109 demos stored in retail IWADs. The format of
-v1.9 (109) demos is byte-identical; since the IWAD demos are the acceptance tests
-(chapter 13), a reimplementation **must accept 109**. The reference rejects every version byte except
-`G_VanillaVersionCode()` (109 for 1.9/Ultimate), plus bytes 0–4 (pre-1.4 demos: no version
-byte; 7-byte header `skill, episode, map, playeringame[4]`) only under v1.2 (ch16 §16.5.18);
-110 is rejected.
+A recording that ends with a complete tic is 13 + 4 × players × tics + 1 bytes long.
 
-On rejection the original leaves `gameaction = ga_nothing` and the previous `gamestate`
-unchanged: in the attract loop from a page this immediately advances to the next item
-(`pagetic` is already negative); after a previous demo the level stays loaded with
-`demoplayback = false` and live input (the familiar linuxdoom attract-mode symptom).
+### 1.4 Version
 
----
+Only the version byte 109 is accepted. Any other ends the program with a fatal error that names the version found and the one
+expected. Older game versions: chapter 16.
 
 ## 2. Recording
 
-### 2.1 `G_RecordDemo(name)` (from `-record name`)
+`-record <name>` records to the file *name*`.lmp`. The game starts at once, without the title pictures, on the level and skill given on the command line
+(chapter 01).
 
-```
-usergame := false
-demoname := name + ".lmp"
-maxsize := 0x20000; if -maxdemo n (with argument): maxsize := atoi(n) * 1024
-demobuffer := allocate maxsize; demoend := demobuffer + maxsize
-demorecording := true
-```
+- The header is written once, before the first tic, with the values that hold at that moment. With `-loadgame` as well, the saved game is loaded only in the first tic, so the
+  header doesn't describe it: skill, episode and map in it are 0.
+- **Turning is coarser while recording.** In a network game this holds for all players as soon as one of them records. When a command is made
+  (chapter 01), add the rest left over from the previous command to its turn value, in 16 bits. Round that to the nearest multiple of 256, a value exactly in the middle
+  upward. The difference, exact value minus rounded one, is the rest for the next command. The rest starts at 0. The game itself uses the rounded value.
+- In every tic, for each player in the game in order, before the player acts: the command is written, and the player then acts on what a later playback
+  would read.
 
-`D_DoomMain` then sets `autostart := true`, so the game starts with `G_InitNew(startskill,
-startepisode, startmap)` (chapter 01 §3.3), and `D_DoomLoop` calls `G_BeginRecording`
-before the first tic.
+**Recording ends**, with the marker added and the file written, in these cases. The program then always ends, with the message `Demo`, the file
+name, `recorded`.
 
-### 2.2 `G_BeginRecording`
+| Case | What is in the file |
+|---|---|
+| the key q is held when a command is about to be written | everything before this command |
+| the space is used up: a command would start less than 16 bytes before the end of the space | everything before this command |
+| the command's forward value is −128, which is only possible with `-turbo`, for example 256 | everything before this command |
+| the program is quit, by menu or otherwise, or ends with a fatal error | everything so far |
+| another player leaves the network game | everything so far |
 
-Writes the 13-byte header (§1.1) from the **current** globals, `demo_p` left after it.
+The file can end in the middle of a tic with several players. The space is 131072 bytes, or with `-maxdemo <n>` *n* × 1024 bytes.
 
-### 2.3 `G_WriteDemoTiccmd(cmd)` (from `G_Ticker`, per in-game player, after copying the netcmd)
-
-```
-if gamekeydown['q']: G_CheckDemoStatus()            // 'q' ends recording (exits the program)
-write cmd.forwardmove, cmd.sidemove, (cmd.angleturn + 128) >> 8, cmd.buttons at demo_p..demo_p+3
-// demo_p is NOT advanced here
-if demo_p > demoend - 16: G_CheckDemoStatus(); return     // buffer full: finish
-G_ReadDemoTiccmd(cmd)        // reads the 4 bytes back, advancing demo_p by 4
-```
-
-The read-back makes the recording machine use exactly the quantized command a later
-playback will see: `angleturn` is rounded to a multiple of 256 (to nearest, ties toward
-+∞), and `consistancy`/`chatchar` are left as they were.
-
-### 2.4 `G_CheckDemoStatus` → bool
-
-```
-if timingdemo:
-    fatal-exit with "timed %i gametics in %i realtics" (gametic, I_GetTime() - starttime)
-if demoplayback:
-    if singledemo: I_Quit()
-    release demo lump
-    demoplayback := false; netdemo := false; netgame := false; deathmatch := 0
-    playeringame[1] := playeringame[2] := playeringame[3] := false
-    respawnparm := false; fastparm := false; nomonsters := false
-    consoleplayer := 0
-    D_AdvanceDemo()
-    return true
-if demorecording:
-    *demo_p++ := 0x80
-    write file demoname (demo_p - demobuffer bytes)
-    demorecording := false
-    fatal-exit with "Demo %s recorded"         // the program terminates
-return false
-```
-
-`I_Error` (any fatal error) calls `G_CheckDemoStatus` first if recording, so a crash still
-saves the demo. A network `NCMD_EXIT` from another player also finishes the recording.
-Normal quit via the menu (`I_Quit`) does **not** save it.
-
-### 2.5 Quirks to preserve (recording)
-
-- The `'q'` check happens before the current tic is written, for every in-game player.
-- When the buffer fills, the tic being written is discarded (the marker overwrites it).
-- `G_BeginRecording` uses the globals at loop start: with `-record` plus `-loadgame`, the
-  header holds the values *before* the load runs (the load is deferred to the first tic).
-- Menu "new game", `idclev`, loading a game, cheats, pausing and saving while recording are
-  not represented in the header: `ga_newgame`/`ga_loadgame` change the game without
-  restarting the demo, and cheats are not in ticcmds → desync on playback. Pause/save
-  commands *are* recorded (`BT_SPECIAL`) and are re-executed during playback (playback
-  pauses/unpauses, and **writes a savegame**).
-- A `forwardmove` byte of 0x80 (−128, only reachable with `-turbo` ≥ 256) ends the demo
-  when read back.
-
----
+**What a recording doesn't hold:** cheats, starting a new game, changing the level by cheat and loading a saved game while recording. The game
+changes, but the recording goes on with the same header, so the playback differs from then on. Pausing and saving are buttons and are repeated in the
+playback: it pauses, and it **really writes a saved game**.
 
 ## 3. Playback
 
-### 3.1 Entry points
+### 3.1 Start
 
-```
-G_DeferedPlayDemo(name): defdemoname := name; gameaction := ga_playdemo
-G_TimeDemo(name):        nodrawers := CheckParm("-nodraw"); noblit := CheckParm("-noblit")
-                         timingdemo := true; singletics := true
-                         defdemoname := name; gameaction := ga_playdemo
-```
+| Started by | Afterward |
+|---|---|
+| the title cycle (chapter 01), with the lumps `DEMO1` to `DEMO4` | the cycle goes on |
+| `-playdemo <name>` | the program ends |
+| `-timedemo <name>` | the program ends with a time measurement |
 
-`-playdemo X` sets `singledemo := true` and defers `X`; `-timedemo X` calls `G_TimeDemo`.
-For both, `D_DoomMain` earlier added the file `X.lmp` to the WAD list, so the demo is the
-lump named after the file (ch. 03 single-lump files); the IWAD demos are lumps `DEMO1`..
-`DEMO4` (lump names are case-insensitive).
+For the options, the file *name*, with `.lmp` added if it doesn't end in that, is loaded as an additional lump. If there is no such file, *name* is the name of a lump in the
+game files. A missing lump is a fatal error.
 
-### 3.2 `G_DoPlayDemo` (executed inside `G_Ticker`)
+A requested playback begins at the start of the next tic, where the game handles requests such as a new game (chapter 01):
 
-```
-gameaction := ga_nothing
-demobuffer := demo_p := lump defdemoname
-if *demo_p++ != VERSION: print warning; gameaction := ga_nothing; return     // see §1.3
-skill := *demo_p++; episode := *demo_p++; map := *demo_p++
-deathmatch := *demo_p++; respawnparm := *demo_p++; fastparm := *demo_p++; nomonsters := *demo_p++
-consoleplayer := *demo_p++
-for i in 0..3: playeringame[i] := *demo_p++
-if playeringame[1]: netgame := true; netdemo := true
-precache := false
-G_InitNew(skill, episode, map)         // M_ClearRandom, fast/nightmare handling, level load
-precache := true
-usergame := false
-demoplayback := true
-```
+1. Check the version (§1.4).
+2. Take deathmatch, the three monster options, the local player and the players in the game from the header.
+3. If **player 1** is in the game, it is a network game. Players 2 or 3 alone don't make it one; then the
+   rules for a single player apply. An original mistake that must be kept. The options `-solo-net` and `-netdemo` also make it a network game.
+4. Start a new game with skill, episode and map from the header (chapter 01). This resets both random sequences, applies the rules for fast
+   monsters (chapter 06 §5.1) and loads the level.
+5. The playback now runs, and saving is not possible from the menu.
 
-Since this runs inside `G_Ticker`, the same `G_Ticker` then reads the **first** demo tic
-and runs `P_Ticker` (chapter 01 §5).
+The **first command is used in the same tic** in which the level was loaded.
 
-### 3.3 `G_ReadDemoTiccmd(cmd)` (from `G_Ticker`, per in-game player)
+### 3.2 Each tic
 
-```
-if *demo_p == 0x80: G_CheckDemoStatus(); return      // cmd keeps the live netcmd contents
-cmd.forwardmove := (int8)*demo_p++
-cmd.sidemove    := (int8)*demo_p++
-cmd.angleturn   := (int16)((uint8)*demo_p++ << 8)
-cmd.buttons     := (uint8)*demo_p++
-```
+For each player in the game in order of number, the next 4 bytes replace forward, sideways, turn and buttons of the command. Consistency value and chat character stay as the local
+input made them. They don't influence the game. The consistency of computers in a network (chapter 01) is not checked.
 
-Only these four fields are overwritten; `consistancy` and `chatchar` keep the values the
-local input produced (irrelevant to game state).
+Playback runs at normal speed, 35 tics per second. With `-timedemo` it runs as fast as possible, with one picture per tic, and `-nodraw` omits
+the pictures.
 
-### 3.4 Playback timing
+All tics use up commands, also intermission, story text and the cast of characters. These react to the recorded buttons. While the game is paused by a recorded
+button, commands are used up too.
 
-Normal playback runs in real time through `TryRunTics` (35 Hz); the local ticcmds are
-still built every tic and then overwritten. The net-clock adaptation is skipped during
-`demoplayback`. With `-timedemo` (`singletics`) one tic is run per main-loop iteration as
-fast as possible (chapter 01 §4.1); at the end marker the program exits printing
-`timed <gametic> gametics in <realtics> realtics`. `-nodraw` skips `D_Display`
-entirely; `-noblit` skips the final blit.
+The menu doesn't stop the game during playback. In a playback from the title cycle any key or mouse button opens the menu. With `-playdemo` or
+`-timedemo`:
 
-### 3.5 Quirks to preserve (playback)
+- With `-playdemo` keys work as in a game: menu, chat, cheats and automap react to them.
+- With `-timedemo` any key opens the menu, as in the title cycle.
 
-- `netgame`/`netdemo` are set **only** if `playeringame[1]` is set (a demo with players 1
-  and 3 only is played as a non-netgame, with single-player rules — chapter 01 §6.5).
-- When the marker is hit for player *i*, `G_CheckDemoStatus` clears `playeringame[1..3]`
-  and `demoplayback` immediately; the rest of that `G_Ticker` (including `P_Ticker`) still
-  runs, with player *i*'s command being the live local input. Nothing of this tic matters
-  for comparison purposes: compare state only up to the tic before the marker.
-- `G_InitNew` is used, so a demo with `fast = 1` compounds the demon state-tic halving
-  each time it (or any later `-fast` demo) is played in the same session (chapter 01 §7.5),
-  while `G_CheckDemoStatus` clears `fastparm` without undoing it. A conforming
-  implementation of the attract loop must reproduce this.
-- A missing marker makes the original read past the lump; treat end-of-lump as the marker.
-- During playback any key opens the menu (not with `-playdemo`), and `P_Ticker` does not
-  pause for the menu. With `-playdemo`, key presses reach chat/cheat/automap responders.
-- Level exits, intermission, finale and DOOM II text screens all consume demo tics; the
-  intermission and finale read `cmd.buttons` from the demo.
+Changing the viewed player (chapter 01) is possible in every playback of a game that isn't a deathmatch, and with `-playdemo` also in a deathmatch.
 
----
+### 3.3 End
 
-## 4. Savegame file
+When the marker is read for a player, the playback ends **at that point of the tic**:
 
-### 4.1 File names, slots, triggers
+- With `-timedemo` the program ends with the message `timed`, the game clock, `gametics in`, the 35ths of a second that passed since the start, `realtics`.
+- Otherwise it is no longer a network game or deathmatch. Players 1 to 3 leave the game, the monster options are off, and the local player is player 0. With
+  `-playdemo` the program then ends. In the title cycle the next item follows at the start of the next tic.
 
-- Slots 0..5; file `doomsav<slot>.dsg` in the current directory (`-cdrom`:
-  `c:\doomdata\doomsav<slot>.dsg`). `-loadgame c` uses the first character of its argument.
-- Saving: menu → `G_SaveGame(slot, description)` copies the 24-char description to
-  `savedescription`, sets `savegameslot` and `sendsave := true`; the next built ticcmd
-  carries `BT_SPECIAL | BTS_SAVEGAME | slot<<2`; `G_Ticker` turns it into
-  `gameaction := ga_savegame`, executed by the **following** `G_Ticker` before any
-  thinking. In a netgame every node saves its own file (description "NET GAME" if its
-  `savedescription` was empty). The menu only allows saving when `usergame` and
-  `gamestate == GS_LEVEL`.
-- Loading: `G_LoadGame(name)` stores the name and sets `gameaction := ga_loadgame`
-  (menu refuses loading in a netgame).
+In the title cycle the rest of this tic still runs. Player 0 stays in the game and acts on the local input if the marker came in place of player 0's command.
+This tic doesn't belong to the recording.
 
-### 4.2 Overall layout
+The changes that fast monsters made to durations and missile speeds are **not** undone at the end. So every recording with fast monsters in the same
+run of the program halves the durations again (chapter 06 §5.1), also when the title cycle repeats it.
+
+## 4. Saving
+
+### 4.1 Files
+
+A saved game has a slot number, 0 to 5 in the menu. The file is `doomsav`*slot*`.dsg` in the folder for saved games. In the original that is the current
+folder, or `c:\doomdata` with `-cdrom`. `-savedir <folder>` chooses another one.
+
+### 4.2 Sequence
+
+1. The menu (chapter 10) asks for a slot and a description, and allows saving only while a level is played and not during a playback. It is allowed while recording.
+2. The next command that is made carries the save button with the slot instead of its other buttons (chapter 01). So in this tic the player doesn't fire, use or change weapons.
+3. When a tic uses that command, saving is requested. It happens at the **start of the next tic**, before commands are read. If something else is
+   requested in the meantime, such as the end of the level in that same tic, nothing is saved.
+4. In a network game every computer writes its own file. Where no description was entered, it is `NET GAME`. The same holds for a playback.
+5. After writing, the description is forgotten and the local player gets the message "game saved." (chapter 10).
+
+The file is at most 180224 bytes (`0x2C000`). A longer one is a fatal error, "Savegame buffer overrun", and the previous file of this slot stays.
+
+## 5. Format of a saved game
+
+### 5.1 Overview
 
 | Offset | Size | Content |
 |---|---|---|
-| 0 | 24 | description (`SAVESTRINGSIZE`): raw copy of the 24 first bytes of `savedescription` (NUL-terminated text; bytes after the NUL are whatever the buffer held — write zeros) |
-| 24 | 16 | version: `"version 110"` (DOS v1.9: `"version 109"`), NUL-padded to 16 |
-| 40 | 1 | `gameskill` |
-| 41 | 1 | `gameepisode` |
-| 42 | 1 | `gamemap` |
-| 43 | 4 | `playeringame[0..3]`, one byte each |
-| 47 | 3 | `leveltime` big-endian 24-bit: `(lt>>16)&255, (lt>>8)&255, lt&255` |
-| 50 | … | players section (§4.4) |
-| … | … | world section (§4.5) |
-| … | … | thinkers section (§4.6) |
-| … | … | specials section (§4.7) |
-| last | 1 | `0x1D` consistency marker |
+| 0 | 24 | description, filled up with zeros |
+| 24 | 16 | the text `version 109`, filled up with zeros |
+| 40 | 1 | skill |
+| 41 | 1 | episode |
+| 42 | 1 | map |
+| 43 | 4 | for each player 0 to 3 whether in the game |
+| 47 | 3 | level clock, 24 bits, **highest byte first** |
+| 50 | | players (§5.2) |
+| | | map (§5.3) |
+| | | objects (§5.4) |
+| | | movers (§5.5) |
+| last | 1 | `0x1D` |
 
-**Padding (`PADSAVEP`)**: before every structure in the players, thinkers and specials
-sections, the write/read position is advanced with zero bytes to the next multiple of 4
-(`pos += (4 - (pos & 3)) & 3`). The original aligns the absolute memory address; both
-buffers it uses are 4-aligned, so this equals aligning the **file offset**. No padding is
-inserted before the world section (it is always reached at a 4-aligned offset because the
-players section ends aligned) or before class bytes.
+**Alignment.** Before each player, each object and each mover, zero bytes are added until the offset in the file is a multiple of 4. For objects and movers
+this happens **after** the byte that gives their kind. Nothing is added before that byte and before the map part.
 
-The total must not exceed `SAVEGAMESIZE` = 0x2C000 (180 224) bytes; the original checks
-only after writing ("Savegame buffer overrun" fatal error).
+In the tables below every value without a size has 4 bytes. **Unused** means: write 0 and ignore it when loading. Yes is 1 and no is 0. Sound positions, links and other
+internal values aren't stored. States, types, textures, flats and sectors are stored as their numbers (chapter 14).
 
-Pointer fields are stored as raw 4-byte values in the original. Below, "ptr (ignored)"
-means the stored value is meaningless and ignored on load — a reimplementation should
-write 0. "index" fields are converted as described.
+### 5.2 Players
 
-### 4.3 `G_DoSaveGame`
+For each player in the game, in order of number, 280 bytes:
 
-```
-write header (§4.2) with VERSION
-P_ArchivePlayers(); P_ArchiveWorld(); P_ArchiveThinkers(); P_ArchiveSpecials()
-write 0x1D
-if length > 0x2C000: fatal "Savegame buffer overrun"
-write file; gameaction := ga_nothing; savedescription[0] := 0
-players[consoleplayer].message := GGSAVED ("game saved.")
-```
-
-### 4.4 Players section (`P_ArchivePlayers`)
-
-For each `i` in 0..3 with `playeringame[i]`, in order: `PADSAVEP`, then the 280-byte
-`player_t`:
-
-| Off | Size | Field | Save / load handling |
-|---|---|---|---|
-| 0 | 4 | `mo` | ptr (ignored); set to NULL on load, re-linked by the thinker section |
-| 4 | 4 | `playerstate` | |
-| 8 | 8 | `cmd` (ticcmd_t: fwd i8, side i8, angleturn i16, consistancy i16, chatchar u8, buttons u8) | |
-| 16 | 4 | `viewz` | |
-| 20 | 4 | `viewheight` | |
-| 24 | 4 | `deltaviewheight` | |
-| 28 | 4 | `bob` | |
-| 32 | 4 | `health` | |
-| 36 | 4 | `armorpoints` | |
-| 40 | 4 | `armortype` | |
-| 44 | 24 | `powers[6]` | |
-| 68 | 24 | `cards[6]` (int booleans) | |
-| 92 | 4 | `backpack` | |
-| 96 | 16 | `frags[4]` | |
-| 112 | 4 | `readyweapon` | |
-| 116 | 4 | `pendingweapon` | |
-| 120 | 36 | `weaponowned[9]` | |
-| 156 | 16 | `ammo[4]` | |
-| 172 | 16 | `maxammo[4]` | |
-| 188 | 4 | `attackdown` | |
-| 192 | 4 | `usedown` | |
-| 196 | 4 | `cheats` | god/noclip persist across save/load |
-| 200 | 4 | `refire` | |
-| 204 | 4 | `killcount` | |
-| 208 | 4 | `itemcount` | |
-| 212 | 4 | `secretcount` | |
-| 216 | 4 | `message` | ptr (ignored); NULL on load |
-| 220 | 4 | `damagecount` | |
-| 224 | 4 | `bonuscount` | |
-| 228 | 4 | `attacker` | ptr (ignored); NULL on load |
-| 232 | 4 | `extralight` | |
-| 236 | 4 | `fixedcolormap` | |
-| 240 | 4 | `colormap` | |
-| 244 | 16 | `psprites[0]` (weapon): `state`, `tics`, `sx`, `sy` | `state`: index into `states[]`, 0 if NULL |
-| 260 | 16 | `psprites[1]` (flash) | same |
-| 276 | 4 | `didsecret` | |
-
-On load a psprite state index of 0 becomes NULL (so `S_NULL` and "no sprite" are the same).
-
-### 4.5 World section (`P_ArchiveWorld`) — sequence of int16
-
-For each sector in map order, 7 int16:
-`floorheight >> 16`, `ceilingheight >> 16`, `floorpic`, `ceilingpic`, `lightlevel`,
-`special`, `tag`.
-
-Then for each linedef in map order: `flags`, `special`, `tag` (3 int16), then for
-`j = 0, 1`: if `sidenum[j] != -1`, 5 int16 for that sidedef:
-`textureoffset >> 16`, `rowoffset >> 16`, `toptexture`, `bottomtexture`, `midtexture`.
-
-A sidedef shared by several lines is written once per referencing line side (and restored
-in that order; the last write wins).
-
-Load (`P_UnArchiveWorld`) is the inverse with `<< 16` for heights/offsets, and additionally
-sets each sector's `specialdata := NULL` and `soundtarget := NULL`.
-
-### 4.6 Thinkers section (`P_ArchiveThinkers`) — map objects only
-
-For each thinker in thinker-list order whose function is `P_MobjThinker`: byte
-`tc_mobj` = 1, `PADSAVEP`, then the 156-byte `mobj_t`. Other thinkers are skipped. End:
-byte `tc_end` = 0.
-
-| Off | Size | Field | Handling |
-|---|---|---|---|
-| 0 | 4 | `thinker.prev` | ptr (ignored) |
-| 4 | 4 | `thinker.next` | ptr (ignored) |
-| 8 | 4 | `thinker.function` | ptr (ignored); set to `P_MobjThinker` on load |
-| 12 | 4 | `x` | |
-| 16 | 4 | `y` | |
-| 20 | 4 | `z` | |
-| 24 | 4 | `snext` | ptr (ignored), relinked |
-| 28 | 4 | `sprev` | ptr (ignored), relinked |
-| 32 | 4 | `angle` | |
-| 36 | 4 | `sprite` | |
-| 40 | 4 | `frame` | |
-| 44 | 4 | `bnext` | ptr (ignored), relinked |
-| 48 | 4 | `bprev` | ptr (ignored), relinked |
-| 52 | 4 | `subsector` | ptr (ignored), recomputed |
-| 56 | 4 | `floorz` | ignored, recomputed |
-| 60 | 4 | `ceilingz` | ignored, recomputed |
-| 64 | 4 | `radius` | |
-| 68 | 4 | `height` | |
-| 72 | 4 | `momx` | |
-| 76 | 4 | `momy` | |
-| 80 | 4 | `momz` | |
-| 84 | 4 | `validcount` | |
-| 88 | 4 | `type` | |
-| 92 | 4 | `info` | ptr (ignored); `&mobjinfo[type]` on load |
-| 96 | 4 | `tics` | |
-| 100 | 4 | `state` | index into `states[]` |
-| 104 | 4 | `flags` | |
-| 108 | 4 | `health` | |
-| 112 | 4 | `movedir` | |
-| 116 | 4 | `movecount` | |
-| 120 | 4 | `target` | ptr (ignored); **NULL on load** |
-| 124 | 4 | `reactiontime` | |
-| 128 | 4 | `threshold` | |
-| 132 | 4 | `player` | 0 = none, else player number + 1 |
-| 136 | 4 | `lastlook` | |
-| 140 | 10 | `spawnpoint` (mapthing_t: x, y, angle, type, options as int16) | |
-| 150 | 2 | padding | zero |
-| 152 | 4 | `tracer` | ptr — **not converted** on save or load (see quirks) |
-
-`P_UnArchiveThinkers`:
-
-```
-for every thinker in the list: if mobj: P_RemoveMobj(it) else free it
-P_InitThinkers()                         // empty list
-loop:
-    class := next byte
-    tc_end (0): return
-    tc_mobj (1): PADSAVEP; read mobj
-        state := &states[index]; target := NULL
-        if player != 0: player := &players[player-1]; player.mo := this
-        P_SetThingPosition(mobj)          // sets subsector, sector & blockmap links (unless MF_NOSECTOR/MF_NOBLOCKMAP)
-        info := &mobjinfo[type]
-        floorz := subsector.sector.floorheight; ceilingz := subsector.sector.ceilingheight
-        function := P_MobjThinker; P_AddThinker(mobj)    // appended in file order
-    other: fatal "Unknown tclass %i in savegame"
-```
-
-### 4.7 Specials section (`P_ArchiveSpecials`)
-
-Iterate the thinker list again in order; for each thinker:
-
-- function NULL: if it is one of `activeceilings[0..29]` (a ceiling in stasis) → save as
-  `tc_ceiling`; otherwise skip (this drops in-stasis platforms).
-- `T_MoveCeiling` → `tc_ceiling`; `T_VerticalDoor` → `tc_door`; `T_MoveFloor` → `tc_floor`;
-  `T_PlatRaise` → `tc_plat`; `T_LightFlash` → `tc_flash`; `T_StrobeFlash` → `tc_strobe`;
-  `T_Glow` → `tc_glow`.
-- Anything else (mobjs, `T_FireFlicker`, …) → skipped.
-
-Each record: class byte, `PADSAVEP`, structure. The `sector` pointer is stored as the
-sector index. End: byte `tc_endspecials` = 7.
-
-| Class | Value | Struct |
-|---|---|---|
-| `tc_ceiling` | 0 | `ceiling_t` (48) |
-| `tc_door` | 1 | `vldoor_t` (40) |
-| `tc_floor` | 2 | `floormove_t` (44) |
-| `tc_plat` | 3 | `plat_t` (56) |
-| `tc_flash` | 4 | `lightflash_t` (36) |
-| `tc_strobe` | 5 | `strobe_t` (36) |
-| `tc_glow` | 6 | `glow_t` (28) |
-| `tc_endspecials` | 7 | — |
-
-All structures start with the 12-byte thinker (`prev`, `next`, `function`); only
-`function`'s zero/non-zero-ness is meaningful, and only for ceilings and plats.
-
-`ceiling_t`: 12 `type`, 16 `sector` (index), 20 `bottomheight`, 24 `topheight`,
-28 `speed`, 32 `crush`, 36 `direction`, 40 `tag`, 44 `olddirection`.
-
-`vldoor_t`: 12 `type`, 16 `sector`, 20 `topheight`, 24 `speed`, 28 `direction`,
-32 `topwait`, 36 `topcountdown`.
-
-`floormove_t`: 12 `type`, 16 `crush`, 20 `sector`, 24 `direction`, 28 `newspecial`,
-32 `texture` (int16), 34 padding (2), 36 `floordestheight`, 40 `speed`.
-
-`plat_t`: 12 `sector`, 16 `speed`, 20 `low`, 24 `high`, 28 `wait`, 32 `count`,
-36 `status`, 40 `oldstatus`, 44 `crush`, 48 `tag`, 52 `type`.
-
-`lightflash_t`: 12 `sector`, 16 `count`, 20 `maxlight`, 24 `minlight`, 28 `maxtime`,
-32 `mintime`.
-
-`strobe_t`: 12 `sector`, 16 `count`, 20 `minlight`, 24 `maxlight`, 28 `darktime`,
-32 `brighttime`.
-
-`glow_t`: 12 `sector`, 16 `minlight`, 20 `maxlight`, 24 `direction`.
-
-(Enum values for `type`/`status` are the ones in chapter 08 / `enums.json`.)
-
-`P_UnArchiveSpecials`, per record (allocated with level lifetime, appended to the thinker
-list in file order, i.e. **after all mobjs**):
-
-| Class | Restore |
+| Offset | Content |
 |---|---|
-| ceiling | `sector := &sectors[idx]`; `sector.specialdata := it`; if stored function ≠ 0 → `T_MoveCeiling` (else stays NULL = in stasis); add thinker; `P_AddActiveCeiling(it)` |
-| door | `sector`, `sector.specialdata := it`; function `T_VerticalDoor`; add |
-| floor | `sector`, `sector.specialdata := it`; function `T_MoveFloor`; add |
-| plat | `sector`, `sector.specialdata := it`; if stored function ≠ 0 → `T_PlatRaise`; add; `P_AddActivePlat(it)` |
-| flash | `sector`; `T_LightFlash`; add (specialdata untouched) |
-| strobe | `sector`; `T_StrobeFlash`; add |
-| glow | `sector`; `T_Glow`; add |
-| other | fatal "P_UnarchiveSpecials:Unknown tclass %i in savegame" |
+| 0 | unused |
+| 4 | life: 0 alive, 1 dead, 2 waiting to be reborn |
+| 8 | last command, 8 bytes: forward (1), sideways (1), turn (2), consistency value (2), chat character (1), buttons (1) |
+| 16 | eye height in the level |
+| 20 | eye height above the feet |
+| 24 | change of eye height |
+| 28 | bob |
+| 32 | player's health |
+| 36 | armor points |
+| 40 | armor class |
+| 44 | 6 powers, in the order of chapter 14 |
+| 68 | 6 keys, in the order of chapter 14 |
+| 92 | backpack |
+| 96 | kills of each of the 4 players by this one (frags) |
+| 112 | carried weapon |
+| 116 | next weapon, 10 for none |
+| 120 | 9 weapons, whether owned |
+| 156 | 4 amounts of ammo: bullets, shells, cells, rockets |
+| 172 | 4 maximums, same order |
+| 188 | fire button held |
+| 192 | use button held |
+| 196 | cheats |
+| 200 | shots fired without a pause |
+| 204 | kills |
+| 208 | items |
+| 212 | secrets |
+| 216 | unused |
+| 220 | red flash counter |
+| 224 | pickup flash counter |
+| 228 | unused |
+| 232 | extra light |
+| 236 | fixed light table |
+| 240 | color of the player, 0 to 3 |
+| 244 | weapon picture: state, remaining duration, x, y. State 0 means none |
+| 260 | flash picture: the same |
+| 276 | whether the player has been to a secret level |
 
-The active ceiling/plat tables were cleared by `P_SpawnSpecials` during the level setup
-that preceded the load.
+### 5.3 Map
 
-### 4.8 `G_DoLoadGame`
+All values have 2 bytes and are signed. There is no alignment within this part.
 
-```
-gameaction := ga_nothing
-read whole file
-pos := 24                                     // skip description
-if the 16 bytes at pos, as a C string, != "version " + VERSION: return    // silently ignored
-pos += 16
-gameskill := byte; gameepisode := byte; gamemap := byte
-playeringame[0..3] := 4 bytes
-G_InitNew(gameskill, gameepisode, gamemap)    // M_ClearRandom, level setup, spawns everything fresh
-leveltime := (b0 << 16) + (b1 << 8) + b2
-P_UnArchivePlayers(); P_UnArchiveWorld(); P_UnArchiveThinkers(); P_UnArchiveSpecials()
-if byte at pos != 0x1D: fatal "Bad savegame"
-(view-size / border refresh)
-```
+1. For each sector in map order: floor height, ceiling height, floor flat, ceiling flat, light, sector special, tag.
+2. For each line in map order: flags, line special, tag. Then for its front side and its back side, as far as they exist: x offset,
+   y offset, upper texture, lower texture, middle texture.
 
-`deathmatch`, `netgame`, `respawnparm`, `fastparm`, `nomonsters` are **not** stored and keep
-their current values. The menu's slot list reads only the first 24 bytes of each file.
+Heights and offsets are whole units, rounded down. A floor that is saved in motion goes on from the rounded height. A side that belongs to several lines is
+stored with each of them.
 
-### 4.9 Quirks to preserve (savegames)
+### 5.4 Objects
 
-- **Fast monsters after load:** `gameskill` is overwritten from the file *before*
-  `G_InitNew`, so `G_InitNew`'s "previous skill" test sees the new value: loading a
-  nightmare save from a non-nightmare session does not speed demons up, and loading a
-  non-nightmare save from a nightmare session does not slow them down. With `fastparm`
-  set, each load halves the demon tics again (chapter 01 §7.5).
-- **RNG not saved:** both RNG indices are 0 after a load (`M_ClearRandom` in `G_InitNew`).
-- **Thinker order changes:** all mobjs come first (in saved order), then all saved
-  specials; non-saved thinkers are gone. A loaded game therefore runs thinkers in a
-  different order than the game that was saved.
-- **Lost state:** `T_FireFlicker` lights; platforms in stasis (function NULL, not in
-  `activeceilings`) — they vanish (their `activeplats` entry is not restored either);
-  switch/button timers (`buttonlist`), so a pressed switch keeps its "on" texture forever;
-  the item-respawn queue; `sector.soundtarget`; mobj `target` (monsters forget their
-  target, missiles forget their shooter); `player.attacker`; `player.message`.
-- **Fractional loss:** sector floor/ceiling heights and sidedef offsets are saved as whole
-  map units (`>> 16`, arithmetic shift = floor); a floor saved mid-move resumes from the
-  truncated height.
-- **`floorz`/`ceilingz`** are reset to the containing sector's heights, not the
-  radius-wide values `P_CheckPosition` would compute.
-- **Item respawn queue pollution:** the fresh level's mobjs are removed with
-  `P_RemoveMobj`, which queues every non-dropped `MF_SPECIAL` item (except `MT_INV`,
-  `MT_INS`) into the item-respawn queue with the just-restored `leveltime`. In
-  `deathmatch == 2` those spots can later respawn duplicate items.
-- **`tracer` is a dangling pointer** after load (stored raw, never fixed up; revenant
-  tracers and the archvile fire use it). The original's behavior is undefined; a
-  reimplementation should set it to NULL (or, optionally, store an object index) and
-  document the choice. This is the only intentional deviation recommended here.
-- `leveltime` is stored in 24 bits (wraps after 2^24 tics ≈ 5.5 days).
-- A version mismatch is silently ignored (no message, game continues).
-- In-stasis ceilings are saved with `function = 0` and restored in stasis.
-- **DOS v1.9 layout uncertainty:** these offsets are for the gcc/i386 build. If the DOS
-  executable packed structures differently (notably the 2-byte padding after
-  `mobj_t.spawnpoint` and after `floormove_t.texture`), DOS `.dsg` files would differ in
-  those places. Savegames never affect demo sync; cross-compatibility with DOS saves is
-  not required by this spec.
+For each object in order of creation: a byte 1, alignment, then 156 bytes. After the last object a byte 0.
 
----
+| Offset | Content |
+|---|---|
+| 0 | 12 bytes unused |
+| 12 | x |
+| 16 | y |
+| 20 | z |
+| 24 | 8 bytes unused |
+| 32 | angle |
+| 36 | sprite number |
+| 40 | picture, with full brightness as 32768 added |
+| 44 | 20 bytes unused |
+| 64 | radius |
+| 68 | height |
+| 72 | momentum x |
+| 76 | momentum y |
+| 80 | momentum z |
+| 84 | unused |
+| 88 | type |
+| 92 | unused |
+| 96 | remaining duration |
+| 100 | state |
+| 104 | flags |
+| 108 | health |
+| 112 | walking direction |
+| 116 | step count |
+| 120 | unused |
+| 124 | reaction time |
+| 128 | loyalty |
+| 132 | 0 if it isn't a player's body, otherwise player number + 1 |
+| 136 | next player |
+| 140 | the entry of the map from which it was created, 5 × 2 bytes: x, y, angle, thing number, options (chapter 03) |
+| 150 | 2 bytes unused |
+| 152 | unused |
 
-## 5. Verification
+### 5.5 Movers
 
-Demos:
-- `DEMO1` of any v1.9 IWAD: byte 0 = 109; length = 13 + 4·N_players·N_tics + 1; last
-  byte 0x80; header players match the number of 4-byte groups per tic.
-- Recording 1 tic of `angleturn = -640` writes byte `0xFE` (−512 after read-back); 640
-  writes `0x03` (768); 1280 writes `0x05`; −1280 writes `0xFB`.
-- Recording then playing back a demo yields identical per-tic state hashes (player x, y,
-  z, angle, health, `prndindex`) on every tic, including across a level exit and
-  intermission.
-- The first demo ticcmd is applied in the same tic in which the demo's level is loaded;
-  `leveltime` after N demo tics of play (no pauses, no menus) is N.
-- Playing a `fast = 1` demo twice in one session: `states[477].tics` is quartered on the
-  second play (original behaviour).
-- End of `-playdemo` exits the program; end of an attract demo advances the sequence;
-  end of `-timedemo` prints the tic counts.
+For each mover in order of creation that is in the table below: a byte for its kind, alignment, then its values. After the last one a byte 7. Every
+mover starts with 8 unused bytes, then at offset 8 a value that is 0 if the mover is **paused** and not 0 if it is running. When loading, it matters
+only for ceilings and lifts; the others always run.
 
-Savegames:
-- Saving then loading in single player reproduces: player struct (except pointers),
-  every sector/line/side field listed in §4.5 (integer-truncated), every mobj position,
-  momentum, state index, tics, flags, health; saved specials with identical fields.
-- File structure: description at 0, `"version 110"` at 24, skill/ep/map at 40..42, first
-  player record at offset 52 (two pad bytes at 50..51), marker 0x1D as last byte.
-- After a load, the first `P_Random()` returns `rndtable[1]` = 8.
-- The save file is written at the start of the `G_Ticker` *after* the one that consumed
-  the `BT_SPECIAL|BTS_SAVEGAME` ticcmd, before that tic's thinking; the tic that consumed
-  the special command ran with no fire/use/weapon-change buttons.
+| Kind | Mover | Size | Values from offset 12 on |
+|---|---|---|---|
+| 0 | ceiling | 48 | type, sector, bottom height, top height, speed, crushing, direction, tag, direction before the pause |
+| 1 | door | 40 | type, sector, top height, speed, direction, wait, remaining wait |
+| 2 | floor | 44 | type, crushing, sector, direction, new special, new flat (2 bytes), 2 bytes unused, goal height, speed |
+| 3 | lift | 56 | sector, speed, low, high, wait, count, phase, phase before the pause, crushing, tag, type |
+| 4 | broken light | 36 | sector, count, bright, dark, longest bright time, longest dark time |
+| 5 | strobe | 36 | sector, count, dark, bright, dark time, bright time |
+| 6 | glow | 28 | sector, dark, bright, direction |
+
+Heights and speeds are raw. The numbers for types, directions and phases are in chapter 08.
+
+Paused ceilings are stored. **Paused lifts and fire flickers are not stored.** An original mistake that must be kept.
+
+## 6. Loading
+
+### 6.1 Sequence
+
+Loading is requested by the menu, which refuses it in a network game, or by `-loadgame <slot>`. It happens at the start of the next tic, where the game handles
+requests (chapter 01). That same tic then goes on normally, with the loaded level.
+
+1. A missing file is a fatal error.
+2. If the version text isn't exactly `version 109`, loading ends without a message. Nothing changes and the current game goes on.
+3. Skill, episode, map and the players in the game are taken from the file. Deathmatch, multiplayer, the local player and the three monster options aren't in the file and stay
+   as they are.
+4. **A new game is started** with that skill, episode and map (chapter 01): both random sequences go to their start, and the level is loaded and filled
+   with its objects, including all their draws.
+5. The level clock is set from the file.
+6. **Players**: all values of §5.2 replace the current ones. The player has no body for now, no attacker and no message.
+7. **Map**: all values of §5.3 replace the current ones. No sector has a mover attached or remembers a sound target.
+8. **Objects**: all objects and movers of the fresh level are removed (§6.2). Then the objects of the file are created in the order of the file, without draws. For each one:
+   - It has no target and no second target.
+   - It is linked into the map at its place, unless its flags exclude that (chapter 05). Within a block or a sector the object that comes last in the file is therefore the first in the list.
+   - Its floor below and ceiling above are the heights of the sector in which its center lies, even if its edge reaches over a higher floor.
+   - If it is a player's body, the player gets it as body.
+9. **Movers** are created in the order of the file, after all objects. Ceilings, doors, floors and lifts are attached to their sector. Ceilings and lifts can be paused and continued
+   again by their tag (chapter 08). A paused ceiling stays paused.
+10. If the last byte isn't `0x1D`, or an object or mover has an unknown kind, it is a fatal error.
+
+### 6.2 What is different after loading
+
+- **Random numbers.** Their positions aren't stored. They are where starting this level anew leaves them: the draws of step 4 count, and the rest of loading makes none.
+- **Order.** All objects come before all movers, so movers take their turn after the objects.
+- **Memory of monsters and missiles.** Nobody has a target. Monsters in the middle of an attack have none (chapter 06), and missiles don't
+  know who fired them. Sectors have forgotten the noise they heard, and their noise value is 0.
+- **Lights** that flickered like fire stay at the light they had. **Paused lifts** are gone, and their sector is free for a new mover.
+- **Switches** that were pressed and would have returned keep their pressed picture. The countdown is lost.
+- **The Icon of Sin** doesn't know its spots, because the list isn't stored (chapter 06 §8).
+- **Items that come back** in the second deathmatch mode: the waiting list isn't stored. But removing the fresh level's objects in step 8 is an ordinary removal. Every
+  object with the flag pickup joins the list with the loaded level clock as its time, in order of creation, except dropped ones, invulnerability and partial invisibility (chapter 04).
+  So items can later appear twice. An original mistake that must be kept.
+- **Fast monsters.** The skill of the file is already in force when the new game starts in step 4. The rule of chapter 06 §5.1 therefore sees no change of skill.
+  Loading a nightmare game from another skill doesn't make durations and missiles faster, and loading another skill from nightmare doesn't make
+  them slower. With fast monsters on, each loading halves the durations again. An original mistake that must be kept.
+- **Doom II sky.** It is chosen for the loaded map, which can differ from the sky before saving (chapter 01).
+- **Everything else** is as after a fresh start of the level: totals for the intermission, scrolling walls, level time limit, the automap closed, the game not paused, all sounds
+  stopped and the music of the level from §5 of chapter 11.
+- The level clock has only 24 bits in the file. Higher ones are lost.
+
+Afterward saving is possible, also if the game was loaded during a recording or playback. A running playback ends by loading.
+
+## 7. Verification
+
+Recordings:
+
+- A turn of −640 in the first command is stored as `0xFE` and acts as −512; the next command starts with a rest of −128. 640 is stored as `0x03`, 1280 as `0x05`, −1280 as `0xFB`.
+- Record a game over a level change and play it back: the state check (chapter 14) gives the same lines both times.
+- After *n* tics of a recording within its first level, without a pause, the level clock is *n*.
+- `-maxdemo 1` gives a file of 1010 bytes with one player, the marker included.
+- Play a recording with fast monsters twice in the same run: the second time demons move with a quarter of the durations.
+
+Saved games:
+
+- Description at offset 0, `version 109` at 24, first player at 52, last byte `0x1D`.
+- Save, load and save again at once: players, map values and objects are the same except for the differences in §6.2.
+- Load the same file twice: the random position is the same both times, and equal to that after starting the level anew with the same options.
+- Save while a lift is paused and a fire flicker burns: both are gone after loading. A paused ceiling can still be continued.

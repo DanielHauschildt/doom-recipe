@@ -1,1000 +1,529 @@
-# 01 — Startup, main loop, tic timing, ticcmds, game flow, config, cheats
+# 01 — Game loop: start, tics, commands, game flow
 
-Source files: `i_main.c`, `d_main.c`, `d_net.c`, `g_game.c`, `d_ticcmd.h`, `d_event.h`,
-`doomdef.h`, `doomstat.[ch]`, `m_argv.c`, `m_misc.c`, `m_cheat.c`, `st_stuff.c` (cheats),
-`i_system.c`, `i_net.c` (only the single-player defaults). Conventions: see `00-conventions.md`.
+What happens from starting the program to leaving it: how input becomes commands, what one tic does and in which order, how
+games, levels and lives begin and end, the title loop, settings, cheats and multiplayer.
 
-Everything in this chapter that touches `players[]`, `gameaction`, `gametic`, the RNG,
-level loading or ticcmds is **sync-relevant**. Display, sound and platform I/O are not,
-except where noted.
+Units, rounding, draws and the glossary are in chapter 00. Differences between game versions are in chapter 16. This chapter
+describes version 1.9 and The Ultimate Doom. "From Ultimate Doom on" and "before" mean the order of versions there.
 
----
+## 0. Basics
 
-## 1. Core enums and constants
+### 0.1 Terms used in this chapter
 
-### 1.1 Game mode / mission / language (`doomdef.h`)
+| Term | Meaning |
+|---|---|
+| local player | the player who sits at this computer. Input, status bar, messages and hearing belong to this player. The viewed player can be a different one (§2.3) |
+| edition | which game the files contain: shareware (episode 1), registered (episodes 1 to 3), retail (the four episodes of The Ultimate Doom) or Doom II (one row of maps). Chapter 16 says how it is found |
+| Doom 1 | the first three editions together |
+| phase | what the program is showing: level, intermission, finale or title page |
+| network game | a yes/no property of the running game. It switches on the multiplayer rules of §10.1, also when nobody is connected |
+| deathmatch mode | 0 cooperative, 1 deathmatch, 2 deathmatch with returning items ("altdeath") |
+| pending change | a change of the game that waits for the start of the next tic (§3.2) |
+| life | alive, dead, or waiting to be reborn |
 
-| enum `GameMode_t` | value | meaning |
+There is only one pending change at a time. A new one replaces the one that waits.
+
+### 0.2 Skill
+
+| Skill | Value | Effects |
 |---|---|---|
-| `shareware` | 0 | DOOM 1 shareware, episode 1 only |
-| `registered` | 1 | DOOM 1 registered, episodes 1–3 |
-| `commercial` | 2 | DOOM II (also Plutonia / TNT, see below) |
-| `retail` | 3 | The Ultimate DOOM, episodes 1–4 |
-| `indetermined` | 4 | no IWAD recognised |
+| I'm too young to die | 0 | uses the map's "easy" things, double ammo from pickups, half damage to players |
+| Hey, not too rough | 1 | "easy" things |
+| Hurt me plenty | 2 | "normal" things |
+| Ultra-Violence | 3 | "hard" things |
+| Nightmare! | 4 | "hard" things, double ammo, fast monsters, monsters come back, new objects have reaction time 0 |
 
-`GameMission_t`: `doom`=0, `doom2`=1, `pack_tnt`=2, `pack_plut`=3, `none`=4.
-`gamemission` is initialised to `doom` and **never assigned** in linuxdoom-1.10: Plutonia
-and TNT run as plain `commercial`. `Language_t`: `english`=0, `french`=1, `german`=2,
-`unknown`=3; `language` is `english` except when `doom2f.wad` is found (§3.2).
+The details are in the chapters on objects (04), monsters (06) and items (07). Monsters also come back with the option `-respawn`,
+and are fast with `-fast`.
 
-`VERSION = 110` (linuxdoom). The DOS release the IWAD demos were made with is v1.9, whose
-`VERSION` is `109` — see chapter 12 §1.3 and chapter 13.
+## 1. Starting the program
 
-### 1.2 Other constants
+### 1.1 Order
 
-| Name | Value | Notes |
-|---|---|---|
-| `TICRATE` | 35 | tics per second |
-| `MAXPLAYERS` | 4 | |
-| `MAXNETNODES` | 8 | |
-| `BACKUPTICS` | 12 | ring size of ticcmd buffers |
-| `MAXEVENTS` | 64 | event ring size (power of two) |
-| `NUMKEYS` | 256 | size of `gamekeydown[]` |
-| `SCREENWIDTH`×`SCREENHEIGHT` | 320×200 | |
-| `MAX_DM_STARTS` | 10 | deathmatch starts kept (extra type-11 things ignored) |
-| `BODYQUESIZE` | 32 | player-corpse queue (netgame respawns) |
-| `SAVESTRINGSIZE` | 24 | savegame description |
-| `VERSIONSIZE` | 16 | savegame version field |
-| `SAVEGAMESIZE` | 0x2c000 | savegame buffer limit |
-| `DEMOMARKER` | 0x80 | end-of-demo byte |
+1. Read the command line (§1.2) and the settings (§8).
+2. Find the game file and decide edition and version (§1.3, chapter 16). Apply its patch (chapter 15).
+3. Load the added files (§1.4) and the recording named on the command line.
+4. Set up the network game, if any (§10). Its host decides skill, episode, map and the game options for everyone.
+5. Choose what to begin with. The first matching row counts:
 
-`gamestate_t`: `GS_LEVEL`=0, `GS_INTERMISSION`=1, `GS_FINALE`=2, `GS_DEMOSCREEN`=3.
+| Condition | Beginning |
+|---|---|
+| `-playdemo` | playing this recording is the pending change. The program ends after it |
+| `-timedemo` | the same, without a clock (§3.6) |
+| `-loadgame` | loading this saved game is the pending change |
+| `-skill`, `-episode`, `-warp` or `-record` was given, or it is a network game | a new game begins at once (§4.1), before the first tic |
+| otherwise | the title loop (§7) |
 
-`skill_t`: `sk_baby`=0, `sk_easy`=1, `sk_medium`=2, `sk_hard`=3, `sk_nightmare`=4.
+With `-record`, recording starts after this step and before the first tic (chapter 12).
 
-`gameaction_t` (order matters only for readability): `ga_nothing`, `ga_loadlevel`,
-`ga_newgame`, `ga_loadgame`, `ga_savegame`, `ga_playdemo`, `ga_completed`, `ga_victory`,
-`ga_worlddone`, `ga_screenshot`.
+Without other instructions the new game has skill 2, episode 1, map 1.
 
-`playerstate_t`: `PST_LIVE`=0, `PST_DEAD`=1, `PST_REBORN`=2.
-`cheat_t` flags in `player.cheats`: `CF_NOCLIP`=1, `CF_GODMODE`=2, `CF_NOMOMENTUM`=4.
+### 1.2 Command line
 
-Other enums (weapons, ammo, powers, cards) are in `../data/enums.json`.
-`maxammo[] = {200, 50, 300, 50}` (clip, shell, cell, missile).
-
-### 1.3 Key codes (`doomdef.h`)
-
-The platform layer must deliver keys as DOOM key codes: printable keys as their
-**lower-case ASCII** code, plus:
-
-| Key | Code | Key | Code |
-|---|---|---|---|
-| `KEY_RIGHTARROW` | 0xAE | `KEY_F1`..`KEY_F10` | 0x80+0x3B .. 0x80+0x44 |
-| `KEY_LEFTARROW` | 0xAC | `KEY_F11` | 0x80+0x57 |
-| `KEY_UPARROW` | 0xAD | `KEY_F12` | 0x80+0x58 |
-| `KEY_DOWNARROW` | 0xAF | `KEY_BACKSPACE` | 127 |
-| `KEY_ESCAPE` | 27 | `KEY_PAUSE` | 0xFF |
-| `KEY_ENTER` | 13 | `KEY_EQUALS` | 0x3D |
-| `KEY_TAB` | 9 | `KEY_MINUS` | 0x2D |
-| `KEY_RSHIFT` | 0x80+0x36 | `KEY_RCTRL` | 0x80+0x1D |
-| `KEY_RALT` = `KEY_LALT` | 0x80+0x38 | | |
-
----
-
-## 2. Events and ticcmds
-
-### 2.1 `event_t`, `D_PostEvent`, `D_ProcessEvents`
-
-```
-event_t { type: ev_keydown=0 | ev_keyup=1 | ev_mouse=2 | ev_joystick=3;
-          data1: int  // key code, or button bitmask (bit0,1,2[,3])
-          data2: int  // mouse/joystick x delta (mouse: +right)
-          data3: int  // mouse/joystick y delta (mouse: +forward/up) }
-```
-
-`D_PostEvent(ev)`: `events[eventhead] := ev; eventhead := (eventhead+1) & 63`.
-No overflow check: 64 unconsumed events silently wrap.
-
-`D_ProcessEvents()`:
-
-```
-if gamemode == commercial and W_CheckNumForName("map01") < 0: return   // "store demo" build: no input
-while eventtail != eventhead:
-    ev := events[eventtail]
-    if not M_Responder(ev): G_Responder(ev)      // menu first
-    eventtail := (eventtail+1) & 63
-```
-
-### 2.2 `ticcmd_t` (8 bytes, in this order)
-
-| Field | Type | Meaning |
-|---|---|---|
-| `forwardmove` | int8 | forward speed; ×2048 → momentum (`P_Thrust`, ch. 04) |
-| `sidemove` | int8 | strafe speed (+ = right) |
-| `angleturn` | int16 | added to `mo->angle` as `angleturn << 16` |
-| `consistancy` | int16 | net sync check (§6.4) |
-| `chatchar` | uint8 | chat character (HU, not sync-relevant) |
-| `buttons` | uint8 | see below |
-
-All arithmetic on these fields wraps to their width (C `char`/`short` stores).
-
-### 2.3 Button bits (`d_event.h`)
-
-Normal command (`BT_SPECIAL` clear):
-
-| Bits | Name | Meaning |
-|---|---|---|
-| 0x01 | `BT_ATTACK` | fire |
-| 0x02 | `BT_USE` | use |
-| 0x04 | `BT_CHANGE` | weapon change requested |
-| 0x38 | `BT_WEAPONMASK` | weapon number, `(buttons & 0x38) >> 3` (`BT_WEAPONSHIFT`=3) |
-| 0x80 | `BT_SPECIAL` | special command, see next table |
-
-Special command (`buttons & 0x80` set; the other meanings above are void):
-
-| Bits | Name | Meaning |
-|---|---|---|
-| `buttons & 3` == 1 | `BTS_PAUSE` | toggle pause |
-| `buttons & 3` == 2 | `BTS_SAVEGAME` | save game |
-| 0x1C | `BTS_SAVEMASK` | slot, `(buttons & 0x1C) >> 2` (`BTS_SAVESHIFT`=2) |
-
-(`BT_SPECIALMASK` = 3.)
-
-### 2.4 Control variables and constants (`g_game.c`)
-
-```
-forwardmove[2] = {0x19, 0x32}      // 25 walk, 50 run   (modified by -turbo, §3.3)
-sidemove[2]    = {0x18, 0x28}      // 24 walk, 40 run   (modified by -turbo)
-angleturn[3]   = {640, 1280, 320}  // normal, fast, slow-start
-SLOWTURNTICS   = 6
-MAXPLMOVE      = forwardmove[1]    // evaluated at use time (after turbo)
-TURBOTHRESHOLD = 0x32
-```
-
-State that persists between calls (all sync-irrelevant except through the cmds produced):
-`gamekeydown[256]`, `turnheld`, `mousearray[4]` with `mousebuttons = &mousearray[1]`
-(so index −1 is valid, used to disable a binding), `mousex`, `mousey`, `dclicktime`,
-`dclickstate`, `dclicks`, `dclicktime2`, `dclickstate2`, `dclicks2`, `joyxmove`, `joyymove`,
-`joyarray[5]` with `joybuttons = &joyarray[1]`, `sendpause`, `sendsave`, `savegameslot`,
-`savedescription[32]`.
-
-### 2.5 `G_Responder(ev)` → bool (eaten)
-
-```
-// spy mode (allowed even during demos)
-if gamestate == GS_LEVEL and ev.type == ev_keydown and ev.data1 == KEY_F12
-   and (singledemo or not deathmatch):
-    do { displayplayer++; if displayplayer == MAXPLAYERS: displayplayer := 0 }
-    while not playeringame[displayplayer] and displayplayer != consoleplayer
-    return true
-
-// any other input during demos / title opens the menu
-if gameaction == ga_nothing and not singledemo and (demoplayback or gamestate == GS_DEMOSCREEN):
-    if ev.type == ev_keydown or (ev.type == ev_mouse and ev.data1 != 0)
-       or (ev.type == ev_joystick and ev.data1 != 0):
-        M_StartControlPanel(); return true
-    return false
-
-if gamestate == GS_LEVEL:
-    if HU_Responder(ev): return true      // chat
-    if ST_Responder(ev): return true      // cheats (§12); always returns false in practice
-    if AM_Responder(ev): return true      // automap
-if gamestate == GS_FINALE:
-    if F_Responder(ev): return true
-
-switch ev.type:
-  ev_keydown:
-    if ev.data1 == KEY_PAUSE: sendpause := true; return true
-    if ev.data1 < NUMKEYS: gamekeydown[ev.data1] := true
-    return true
-  ev_keyup:
-    if ev.data1 < NUMKEYS: gamekeydown[ev.data1] := false
-    return false
-  ev_mouse:
-    mousebuttons[0] := ev.data1 & 1; mousebuttons[1] := ev.data1 & 2; mousebuttons[2] := ev.data1 & 4
-    mousex := ev.data2 * (mouseSensitivity + 5) / 10      // C int division, truncates toward 0
-    mousey := ev.data3 * (mouseSensitivity + 5) / 10
-    return true
-  ev_joystick:
-    joybuttons[0..3] := ev.data1 & 1, & 2, & 4, & 8
-    joyxmove := ev.data2; joyymove := ev.data3
-    return true
-return false
-```
-
-Note `mousex`/`mousey` are **overwritten** (not accumulated) by each mouse event; they are
-zeroed after being consumed by `G_BuildTiccmd`. Joystick values persist until the next
-joystick event.
-
-### 2.6 `G_BuildTiccmd(cmd)` — exact
-
-```
-cmd := *I_BaseTiccmd()            // all zero in linuxdoom
-cmd.consistancy := consistancy[consoleplayer][maketic % BACKUPTICS]
-
-strafe := gamekeydown[key_strafe] or mousebuttons[mousebstrafe] or joybuttons[joybstrafe]
-speed  := gamekeydown[key_speed]  or joybuttons[joybspeed]          // 0 or 1
-forward := 0; side := 0
-
-// two-stage accelerative turning (keyboard + joystick only)
-if joyxmove != 0 or gamekeydown[key_right] or gamekeydown[key_left]:
-    turnheld += ticdup
-else:
-    turnheld := 0
-tspeed := (turnheld < SLOWTURNTICS) ? 2 : speed
-
-if strafe:
-    if gamekeydown[key_right]: side += sidemove[speed]
-    if gamekeydown[key_left]:  side -= sidemove[speed]
-    if joyxmove > 0: side += sidemove[speed]
-    if joyxmove < 0: side -= sidemove[speed]
-else:
-    if gamekeydown[key_right]: cmd.angleturn -= angleturn[tspeed]
-    if gamekeydown[key_left]:  cmd.angleturn += angleturn[tspeed]
-    if joyxmove > 0: cmd.angleturn -= angleturn[tspeed]
-    if joyxmove < 0: cmd.angleturn += angleturn[tspeed]
-
-if gamekeydown[key_up]:   forward += forwardmove[speed]
-if gamekeydown[key_down]: forward -= forwardmove[speed]
-if joyymove < 0: forward += forwardmove[speed]
-if joyymove > 0: forward -= forwardmove[speed]
-if gamekeydown[key_straferight]: side += sidemove[speed]
-if gamekeydown[key_strafeleft]:  side -= sidemove[speed]
-
-cmd.chatchar := HU_dequeueChatChar()
-
-if gamekeydown[key_fire] or mousebuttons[mousebfire] or joybuttons[joybfire]:
-    cmd.buttons |= BT_ATTACK
-if gamekeydown[key_use] or joybuttons[joybuse]:
-    cmd.buttons |= BT_USE
-    dclicks := 0
-
-for i in 0 .. NUMWEAPONS-2:                 // i = 0..7, keys '1'..'8'
-    if gamekeydown['1' + i]:
-        cmd.buttons |= BT_CHANGE | (i << BT_WEAPONSHIFT)
-        break                               // lowest-numbered key wins
-
-if mousebuttons[mousebforward]: forward += forwardmove[speed]
-
-// forward-button double click = use
-if mousebuttons[mousebforward] != dclickstate and dclicktime > 1:
-    dclickstate := mousebuttons[mousebforward]
-    if dclickstate: dclicks++
-    if dclicks == 2: cmd.buttons |= BT_USE; dclicks := 0
-    else: dclicktime := 0
-else:
-    dclicktime += ticdup
-    if dclicktime > 20: dclicks := 0; dclickstate := 0
-
-// strafe-button double click = use
-bstrafe := mousebuttons[mousebstrafe] or joybuttons[joybstrafe]
-if bstrafe != dclickstate2 and dclicktime2 > 1:
-    dclickstate2 := bstrafe
-    if dclickstate2: dclicks2++
-    if dclicks2 == 2: cmd.buttons |= BT_USE; dclicks2 := 0
-    else: dclicktime2 := 0
-else:
-    dclicktime2 += ticdup
-    if dclicktime2 > 20: dclicks2 := 0; dclickstate2 := 0
-
-forward += mousey
-if strafe: side += mousex * 2
-else:      cmd.angleturn -= mousex * 8          // int16 wrap
-mousex := 0; mousey := 0
-
-forward := clamp(forward, -MAXPLMOVE, MAXPLMOVE)
-side    := clamp(side,    -MAXPLMOVE, MAXPLMOVE)  // note: clamped to forwardmove[1], not sidemove[1]
-cmd.forwardmove += forward                         // int8 wrap
-cmd.sidemove    += side
-
-if sendpause:
-    sendpause := false
-    cmd.buttons := BT_SPECIAL | BTS_PAUSE            // replaces all buttons
-if sendsave:
-    sendsave := false
-    cmd.buttons := BT_SPECIAL | BTS_SAVEGAME | (savegameslot << BTS_SAVESHIFT)
-```
-
-Weapon numbers produced: key `'1'`→0 (`wp_fist`) … `'7'`→6 (`wp_bfg`), `'8'`→7
-(`wp_chainsaw`). Weapon 8 (`wp_supershotgun`) cannot be requested directly; the
-fist→chainsaw and shotgun→super-shotgun substitutions happen in `P_PlayerThink`
-(chapter 04/07). Mouse/joystick button bindings are indices into the `[−1..]` arrays.
-
-### 2.7 Quirks to preserve (ticcmd building)
-
-- **Strafe-50**: `side` is clamped to `forwardmove[1]` (50), so `key_strafe`+turn key
-  (40) plus a strafe key (40) yields 50 sidemove, more than the normal maximum 40.
-- Holding `key_strafe` with arrow keys resets nothing in `turnheld`: arrows still count as
-  "turn held" for the acceleration counter even while they strafe.
-- `-turbo` values above 255 % make `forwardmove[1]*scale/100` exceed 127; the result is
-  stored through int8 (wraps). With exactly 256 % the run speed becomes 0x80 = −128, which
-  is also the demo end marker (chapter 12).
-- Special buttons **replace** the whole `buttons` byte for that tic (no fire/use).
-- Mouse and joystick: mouse only contributes `mousebfire`, `mousebstrafe`,
-  `mousebforward`; joystick contributes fire/strafe/use/speed buttons and signs of axes.
-
----
-
-## 3. Startup (`main` → `D_DoomMain`)
-
-`main` stores `argc/argv` in `myargc/myargv` and calls `D_DoomMain`.
-
-`M_CheckParm(s)`: returns the first index `i` in `1..myargc-1` with
-`strcasecmp(s, myargv[i]) == 0`, else 0. Many options read `myargv[p+1]` guarded only by
-`p < myargc-1`.
-
-### 3.1 `FindResponseFile`
-
-For the first argument starting with `@`: read the named file (missing → print and exit);
-tokens are maximal runs of bytes in `0x21..0x7A` (`' '+1 .. 'z'`); all other bytes
-(including `{|}~` and ≥0x7B) are separators. New argv = `argv[0]`, file tokens, then the
-original arguments that followed the `@file` argument (arguments *before* it are dropped).
-Max 100 argv entries. Only the first `@` argument is processed.
-
-### 3.2 `IdentifyVersion`
-
-Directory `DOOMWADDIR` (env) or `"."`. `basedefault := $HOME/.doomrc` (missing `HOME` →
-fatal error). Development switches `-shdev`, `-regdev`, `-comdev` set mode and dev paths
-(ignore in a reimplementation). Otherwise test readability **in this order**, first hit wins:
-
-| # | File | gamemode | extra |
-|---|---|---|---|
-| 1 | `doom2f.wad` | commercial | `language := french` |
-| 2 | `doom2.wad` | commercial | |
-| 3 | `plutonia.wad` | commercial | |
-| 4 | `tnt.wad` | commercial | |
-| 5 | `doomu.wad` | retail | |
-| 6 | `doom.wad` | registered | |
-| 7 | `doom1.wad` | shareware | |
-| — | none | indetermined | continue anyway |
-
-The found file becomes `wadfiles[0]`.
-
-**Implementation guidance (not original behaviour):** because the user supplies the IWAD,
-a reimplementation should also accept an explicit `-iwad <path>` and classify by lump
-content when the name is unknown: `MAP01` present → commercial; else `E4M1` → retail;
-else `E3M1` → registered; else `E1M1` → shareware. (Freedoom: `freedoom2.wad` →
-commercial, `freedoom1.wad` → retail.) The *mission* (doom / doom2 / tnt / plutonia) comes from the file name; the *mode* comes
-from the `E4M1` / `E3M1` lumps (ch16 §16.2), and the version-dependent logic then keys on
-`gameversion` (ch16 §16.2.3).
-
-### 3.3 `D_DoomMain` — order of operations
-
-```
-FindResponseFile(); IdentifyVersion()
-modifiedgame := false
-nomonsters  := CheckParm("-nomonsters") != 0
-respawnparm := CheckParm("-respawn")    != 0
-fastparm    := CheckParm("-fast")       != 0
-devparm     := CheckParm("-devparm")    != 0
-if CheckParm("-altdeath"): deathmatch := 2
-else if CheckParm("-deathmatch"): deathmatch := 1
-print title banner (mode-dependent; cosmetic)
--cdrom: basedefault := "c:/doomdata/default.cfg" (also changes savegame paths)
--turbo [n]: scale := 200; if p < myargc-1: scale := atoi(argv[p+1])
-            clamp scale to [10, 400]
-            forwardmove[0] := forwardmove[0]*scale/100; forwardmove[1] likewise
-            sidemove[0], sidemove[1] likewise           // integer math
--wart e m: dev hack (rewrites the arg to -warp and adds a dev map file) — ignore
--file f1 f2 ...: modifiedgame := true; add each following arg until one starts with '-'
--playdemo X or (if absent) -timedemo X: add file "X.lmp" to the WAD list
-startskill := sk_medium; startepisode := 1; startmap := 1; autostart := false
--skill n:   startskill := argv[p+1][0] - '1'; autostart := true          // no range check
--episode n: startepisode := argv[p+1][0] - '0'; startmap := 1; autostart := true
--timer n / -avg: only printed here (effect in P_SpawnSpecials, §8.5)
--warp:      if commercial: startmap := atoi(argv[p+1])
-            else: startepisode := argv[p+1][0]-'0'; startmap := argv[p+2][0]-'0'
-            autostart := true
-V_Init(); M_LoadDefaults() (§11); Z_Init(); W_InitMultipleFiles(wadfiles)
-if modifiedgame:
-    if gamemode == shareware: fatal "You cannot -file with the shareware version. Register!"
-    if gamemode == registered: each of e2m1..e2m9, e3m1, e3m3, e3m3, e3m4..e3m9,
-        dphoof, bfgga0, heada1, cybra1, spida1d1 must exist, else fatal
-        (sic: "e3m3" twice, e3m2 never checked)
-    print "modified" banner and wait for Enter (cosmetic; skip)
-M_Init(); R_Init(); P_Init(); I_Init()
-D_CheckNetGame()                 // §6.1; may overwrite skill/episode/map/deathmatch/... on non-key nodes
-S_Init(sfxVolume, musicVolume); HU_Init(); ST_Init()
--statcopy addr: external stats pointer (ignore)
--record X:   G_RecordDemo(X); autostart := true
--playdemo X: singledemo := true; G_DeferedPlayDemo(X); D_DoomLoop()      // never returns
--timedemo X: G_TimeDemo(X); D_DoomLoop()
--loadgame c: G_LoadGame("doomsav" + c + ".dsg")    // c = first char of argv[p+1]
-if gameaction != ga_loadgame:
-    if autostart or netgame: G_InitNew(startskill, startepisode, startmap)
-    else: D_StartTitle()
-D_DoomLoop()
-```
-
-Note that `G_InitNew` (direct call, not deferred) runs the first level load **before** the
-main loop; `-loadgame` and `-playdemo` are deferred `gameaction`s executed by the first
-`G_Ticker`.
-
-Command-line options summary (sync-relevant ones in bold):
+Option names ignore upper and lower case. If an option occurs twice, the first one counts. An option that needs a value is
+ignored if nothing follows it.
 
 | Option | Effect |
 |---|---|
-| **`-skill n`** | `startskill = n-1` (char arithmetic, `'1'..'5'`) |
-| **`-episode n`** | `startepisode = n`, `startmap = 1` |
-| **`-warp e m` / `-warp m`** | start map (Doom 1 needs two args, Doom 2 one) |
-| **`-nomonsters`** | no monsters spawned (P_SpawnMapThing) |
-| **`-respawn`** | monsters respawn (`respawnmonsters`) |
-| **`-fast`** | fast monsters (§7.1) |
-| **`-deathmatch`, `-altdeath`** | `deathmatch = 1 / 2` |
-| **`-turbo [n]`** | scales movement constants |
-| **`-timer n`**, **`-avg`** | deathmatch level time limit (n min / 20 min) |
-| `-record X`, `-playdemo X`, `-timedemo X`, `-maxdemo kb`, `-nodraw`, `-noblit` | chapter 12 |
-| `-loadgame n` | load `doomsav<n>.dsg` |
-| `-file ...` | PWADs |
-| `-config f` | config file (§11) |
-| `-net p host...`, `-dup n`, `-extratic`, `-port n` | network (§6) |
-| `-devparm`, `-debugfile`, `-cdrom`, `-statcopy` | debug / platform |
+| `-iwad <file>` | the game file |
+| `-file <files>` | adds files. All following words are file names, up to the next one that starts with `-` |
+| `-skill <n>` | skill: the first character of the value as a digit, minus 1 |
+| `-episode <n>` | episode: the first character as a digit. Also sets the map to 1 |
+| `-warp <e> <m>` (Doom 1) | episode and map, each from the first character of its word. Without a second word the map is 1. It wins over `-episode` |
+| `-warp <m>` (Doom II) | the map, read as a whole number |
+| `-nomonsters` | the map's monsters are not created |
+| `-respawn`, `-fast` | monsters come back; monsters are fast |
+| `-deathmatch`, `-altdeath` | deathmatch mode 1; mode 2. The second wins |
+| `-timer <n>` | in deathmatch, every level ends after *n* minutes |
+| `-avg` | the same with 20 minutes. It wins over `-timer` |
+| `-turbo [n]` | changes the players' speed, see below |
+| `-record <name>`, `-maxdemo <n>`, `-playdemo <name>`, `-timedemo <name>` | chapter 12 |
+| `-loadgame <n>` | loads the saved game in slot *n* |
+| `-config <file>` | the settings file |
+| `-solo-net` | a network game with one player |
+| `-dup <n>` | one command for *n* tics (§10.3). Less than 1 is a fatal error |
+| `-gameversion`, `-pack` | chapter 16 |
+| `-nodeh` | doesn't apply the patch inside the game file |
+| `-devparm` | developer mode: F1 saves a picture of the screen |
+| `-nodraw` and the options for checking | chapter 14 |
 
-### 3.4 Quirks to preserve (startup)
+**Skill 0 on the command line** gives skill −1. Then the map creates no things except the players and the starting places: no monsters, no
+items.
+Only a thing whose 16-bit flag word is negative is still created.
 
-- `-skill 0` gives `startskill = -1`; `G_InitNew` clamps only the upper bound. Behaviour
-  with skill −1 is undefined in the original (shift by negative in `P_SpawnMapThing`); a
-  reimplementation may reject it.
-- `-warp` on Doom 1 with only one argument reads past argv (crash in the original).
-- `-episode` after `-warp`: `-warp` is parsed later and wins for the map; `-episode`
-  always resets `startmap` to 1 but is parsed first.
-- `fastparm` is **not** transmitted in the net start packet (§6.1): each node uses its own.
+**Turbo.** *n* is a percentage, 200 if missing. It is limited to 10 to 400. The four movement speeds of §2.4 are each
+multiplied by *n*, then divided by 100, cut to whole numbers. Turning doesn't change.
 
----
+**Files with options.** A word `@name` is replaced by the words in the file *name*. Words are separated by white space; a word in double
+quotes may contain spaces. The words before and after it stay. `-response <file>` does the same. A missing file, an unclosed quote or 100
+or more
+words in all end the program with a message.
 
-## 4. Main loop
+### 1.3 Finding the game file
 
-### 4.1 `D_DoomLoop`
+Without `-iwad` the program searches the current folder, then the program's folder, then the folder in the environment
+variable `DOOMWADDIR`, then those in `DOOMWADPATH`, then folders that are usual on the system. In each folder it tries these names in
+order and takes the first that
+exists: `doom2.wad`, `plutonia.wad`, `tnt.wad`, `doom.wad`, `doom1.wad`, `doom2f.wad`, `chex.wad`, `hacx.wad`, `freedoom2.wad`,
+`freedoom1.wad`, `freedm.wad`. A name given with `-iwad` is searched in the same folders if it isn't a path to a file. No game file is
+a fatal error.
 
-```
-if demorecording: G_BeginRecording()          // writes demo header (ch. 12)
-I_InitGraphics()
-loop forever:
-    I_StartFrame()
-    if singletics:                             // -timedemo
-        I_StartTic(); D_ProcessEvents()
-        G_BuildTiccmd(&netcmds[consoleplayer][maketic % BACKUPTICS])
-        if advancedemo: D_DoAdvanceDemo()
-        M_Ticker(); G_Ticker()
-        gametic++; maketic++
-    else:
-        TryRunTics()                           // runs ≥ 1 tic (or returns early, see below)
-    S_UpdateSounds(players[consoleplayer].mo)
-    D_Display()                                // also calls NetUpdate(); may run a blocking screen wipe
-    (sound submit)
-```
+Name and content then decide edition and version (chapter 16). The result for the usual files:
 
-`I_GetTime()` returns whole tics since program start: `(sec - basesec)*35 + usec*35/1000000`.
-`gametic` starts at 0 and is incremented after every `G_Ticker`. `maketic` counts ticcmds
-built for the console player.
+| File | Edition | Version |
+|---|---|---|
+| `freedoom1.wad` | retail | Ultimate Doom |
+| `freedoom2.wad` | Doom II | 1.9 |
+| `doom.wad` with map E4M1 | retail | Ultimate Doom |
+| `doom.wad` with E3M1 but without E4M1 | registered | 1.9, or older according to its recordings |
+| `doom1.wad` | shareware | the same |
+| `doom2.wad` | Doom II | the same |
 
-### 4.2 `NetUpdate` (single player and net)
+### 1.4 Added files
 
-```
-nowtime := I_GetTime() / ticdup
-newtics := nowtime - gametime; gametime := nowtime
-if newtics <= 0: goto listen
-if skiptics <= newtics: newtics -= skiptics; skiptics := 0
-else: skiptics -= newtics; newtics := 0
-netbuffer.player := consoleplayer
-gameticdiv := gametic / ticdup
-for i in 0 .. newtics-1:
-    I_StartTic(); D_ProcessEvents()
-    if maketic - gameticdiv >= BACKUPTICS/2 - 1: break      // at most 5 tics ahead
-    G_BuildTiccmd(&localcmds[maketic % BACKUPTICS]); maketic++
-if singletics: return
-for each node i < doomcom.numnodes with nodeingame[i]:
-    realstart := resendto[i]
-    netbuffer.starttic := realstart (low byte); netbuffer.numtics := maketic - realstart
-    if numtics > BACKUPTICS: fatal
-    resendto[i] := maketic - doomcom.extratics
-    netbuffer.cmds[j] := localcmds[(realstart + j) % BACKUPTICS] for j < numtics
-    if remoteresend[i]: netbuffer.retransmitfrom := nettics[i]; HSendPacket(i, NCMD_RETRANSMIT)
-    else: netbuffer.retransmitfrom := 0; HSendPacket(i, 0)
-listen:
-GetPackets()
-```
+Added files are refused with a fatal error in two cases. This doesn't apply to the Freedoom game files.
 
-Node 0 is always the local machine: `HSendPacket(0, …)` stores the packet in a one-slot
-"rebound" buffer that the next `HGetPacket` returns as coming from node 0. **In single
-player** (`numnodes = 1`, `ticdup = 1`, `extratics = 0`) the net layer therefore reduces to:
+- The edition is shareware: "You cannot -file with the shareware version. Register!"
+- The edition is registered and one of these lumps is missing: E2M1 to E2M9, E3M1, E3M3 to E3M9, `DPHOOF`, `BFGGA0`, `HEADA1`, `CYBRA1`,
+  `spida1d1` (upper and lower case are the same): "This is not the registered version." E3M2 is not checked.
 
-> each built `localcmds[t % 12]` is copied to `netcmds[consoleplayer][t % 12]`, and
-> `nettics[0] = maketic`.
+## 2. Input and commands
 
-An implementation may replace the whole net layer with this for single-player/demo use.
+### 2.1 Reports from keyboard, mouse and joystick
 
-### 4.3 `TryRunTics`
+Input arrives as reports: a key goes down, a key goes up, the mouse (which buttons are down, movement to the right and
+forward), the joystick (which buttons are down, position of each axis). Reports wait in a ring of 64 places until the next command is made
+(§3.5). There is no protection against overflow: if 64 wait, the ring counts as empty and they are lost.
 
-```
-entertic := I_GetTime() / ticdup
-realtics := entertic - oldentertics; oldentertics := entertic     // static
-NetUpdate()
-lowtic := min over nodes i with nodeingame[i] of nettics[i]
-availabletics := lowtic - gametic/ticdup
-if realtics < availabletics - 1: counts := realtics + 1
-else if realtics < availabletics: counts := realtics
-else: counts := availabletics
-if counts < 1: counts := 1
-frameon++
-if not demoplayback:                                   // net clock adaptation
-    i := first index with playeringame[i]
-    if consoleplayer != i:                             // key player never adapts
-        if nettics[0] <= nettics[nodeforplayer[i]]: gametime--
-        frameskip[frameon & 3] := (oldnettics > nettics[nodeforplayer[i]])
-        oldnettics := nettics[0]
-        if frameskip[0..3] all true: skiptics := 1
-while lowtic < gametic/ticdup + counts:                # wait for commands
-    NetUpdate(); recompute lowtic
-    if lowtic < gametic/ticdup: fatal "TryRunTics: lowtic < gametic"
-    if I_GetTime()/ticdup - entertic >= 20: M_Ticker(); return     # give the menu a chance
-repeat counts times:
-    for i in 0 .. ticdup-1:
-        if gametic/ticdup > lowtic: fatal
-        if advancedemo: D_DoAdvanceDemo()
-        M_Ticker()
-        G_Ticker()
-        gametic++
-        if i != ticdup-1:                              # duplicated tics
-            buf := (gametic/ticdup) % BACKUPTICS
-            for every player j: netcmds[j][buf].chatchar := 0
-                                if netcmds[j][buf].buttons & BT_SPECIAL: netcmds[j][buf].buttons := 0
-    NetUpdate()
-```
+Both Ctrl keys count as one key, and so do both Alt and both Shift keys.
 
-Per-tic order is therefore: `D_DoAdvanceDemo` (if pending) → `M_Ticker` → `G_Ticker` →
-`gametic++`. Rendering never runs between those.
+If a Doom II game file has no map MAP01, all input is ignored.
 
-### 4.4 `D_Display` (sync-irrelevant summary)
+### 2.2 Who gets a report
 
-Draws according to `gamestate`; on a `gamestate` change (or `wipegamestate = -1`) performs a
-blocking melt wipe during which no tics run (tics simply accumulate and are caught up by
-`TryRunTics`, bounded by the 5-tic look-ahead). Pause graphic `M_PAUSE` drawn when
-`paused`. Calls `NetUpdate()` before presenting. Details in chapters 09/10.
+The first one that uses a report keeps it. The order is:
 
----
+1. The menu (chapter 10). It sees every report, in every phase.
+2. In a level, the key for changing the view (F12) goes to §2.3.
+3. **During the title loop:** if a recording plays or a title page is shown, no change is pending, and the recording wasn't started from
+   the command line,
+   then a key going down, or a mouse or joystick report with at least one button down, opens the menu. All other reports are dropped.
+   Nothing reaches step 4 or later.
+4. In a level: chat (chapter 10), then cheats (§9), then the automap (chapter 10). Cheats look at a key but never keep it.
+5. In the finale: the finale (chapter 10).
+6. The player's controls:
+   - The pause key asks for a pause in the next command. It doesn't count as held.
+   - Any other key is remembered as held until it goes up.
+   - The mouse report sets which mouse buttons are held. Its movement **replaces** the movement that hasn't been used yet. Each direction is
+     stored as movement × (mouse sensitivity + 5) ÷ 10.
+   - The joystick report sets which joystick buttons are held and the axis positions. They stay until the next joystick report.
 
-## 5. `G_Ticker` — the game state machine
+So a key typed for a cheat also counts as held. The digits after `idclev` can therefore ask for a weapon.
 
-```
-G_Ticker():
-  for i in 0..3: if playeringame[i] and players[i].playerstate == PST_REBORN: G_DoReborn(i)
+### 2.3 Looking through another player's eyes
 
-  while gameaction != ga_nothing:
-      switch gameaction:
-        ga_loadlevel:  G_DoLoadLevel()
-        ga_newgame:    G_DoNewGame()
-        ga_loadgame:   G_DoLoadGame()            // ch. 12
-        ga_savegame:   G_DoSaveGame()            // ch. 12
-        ga_playdemo:   G_DoPlayDemo()            // ch. 12
-        ga_completed:  G_DoCompleted()
-        ga_victory:    F_StartFinale()           // sets ga_nothing
-        ga_worlddone:  G_DoWorldDone()
-        ga_screenshot: M_ScreenShot(); gameaction := ga_nothing
+F12 changes the viewed player during a level. It works outside deathmatch, and always while a recording from the command line plays. The
+viewed
+player becomes the next higher number, with 3 followed by 0, until it is a player in the game or the local player. Only the view
+changes. Every level start sets the viewed player back to the local player.
 
-  buf := (gametic / ticdup) % BACKUPTICS
-  for i in 0..3 with playeringame[i]:
-      cmd := &players[i].cmd
-      *cmd := netcmds[i][buf]
-      if demoplayback:  G_ReadDemoTiccmd(cmd)    // ch. 12
-      if demorecording: G_WriteDemoTiccmd(cmd)   // ch. 12
-      if cmd.forwardmove > TURBOTHRESHOLD and (gametic & 31) == 0 and ((gametic >> 5) & 3) == i:
-          players[consoleplayer].message := player_names[i] + "is turbo!"   // HUSTR_PLR* + "%s is turbo!"
-      if netgame and not netdemo and gametic % ticdup == 0:
-          if gametic > BACKUPTICS and consistancy[i][buf] != cmd.consistancy:
-              fatal "consistency failure (%i should be %i)"
-          consistancy[i][buf] := players[i].mo ? (int16) players[i].mo.x : (int16) rndindex
-                                 // rndindex = the M_Random index, not the P_Random one
+### 2.4 What a command contains
 
-  for i in 0..3 with playeringame[i]:
-      if players[i].cmd.buttons & BT_SPECIAL:
-          switch players[i].cmd.buttons & BT_SPECIALMASK:
-            BTS_PAUSE:    paused ^= 1; pause/resume sound
-            BTS_SAVEGAME: if savedescription[0] == 0: savedescription := "NET GAME"
-                          savegameslot := (buttons & BTS_SAVEMASK) >> BTS_SAVESHIFT
-                          gameaction := ga_savegame      // executed at the start of the NEXT G_Ticker
+| Part | Range | Meaning |
+|---|---|---|
+| forward | 8 bits with sign | speed forward, negative is backward |
+| sideways | 8 bits with sign | speed to the right, negative is left |
+| turn | 16 bits with sign | added to the body's angle after multiplying by 65536, so positive is left |
+| check value | 8 bits | finds computers that got out of step (§10.4) |
+| chat letter | 8 bits | one letter of a chat message (chapter 10) |
+| buttons | 8 bits | see below |
 
-  switch gamestate:
-    GS_LEVEL:        P_Ticker(); ST_Ticker(); AM_Ticker(); HU_Ticker()
-    GS_INTERMISSION: WI_Ticker()
-    GS_FINALE:       F_Ticker()
-    GS_DEMOSCREEN:   D_PageTicker()
-```
+Values that don't fit wrap around.
 
-Important consequences:
+**Buttons**, if the bit 128 is not set:
 
-- A game action raised during a tic (e.g. `G_ExitLevel` from a line special inside
-  `P_Ticker`) is executed at the beginning of the **next** `G_Ticker`.
-- Game actions loop: e.g. `ga_completed` may produce `ga_victory` which is executed in the
-  same `while`.
-- After a level is (re)loaded inside the `while`, the **same** `G_Ticker` reads the next
-  ticcmd and runs `P_Ticker` on the fresh level. This holds for `G_DoPlayDemo`,
-  `G_DoNewGame`, `G_DoWorldDone`, `G_DoLoadLevel` (single-player death) and `G_DoLoadGame`.
-- Ticcmds are copied (and read from / written to a demo) every tic in **every** gamestate,
-  including intermission, finale and demo screen. Intermission and finale use
-  `players[i].cmd.buttons` (chapter 10).
-- Commands of players not in game are not copied (their `cmd` keeps stale contents).
-
-### 5.1 `P_Ticker` gating (from `p_tick.c`, for reference)
-
-```
-if paused: return
-if not netgame and menuactive and not demoplayback and players[consoleplayer].viewz != 1: return
-for i with playeringame[i]: P_PlayerThink(&players[i])
-P_RunThinkers(); P_UpdateSpecials(); P_RespawnSpecials()
-leveltime++
-```
-
-`viewz == 1` is set by `P_SetupLevel` for the console player and means "no tic run yet on
-this level", so the first tic of a level always runs even with the menu open.
-
----
-
-## 6. Network basics (sync-relevant parts)
-
-### 6.1 `D_CheckNetGame` and `D_ArbitrateNetStart`
-
-```
-for i < MAXNETNODES: nodeingame[i] := false; nettics[i] := 0; remoteresend[i] := false; resendto[i] := 0
-I_InitNetwork()
-   single player (no -net): netgame := false; numplayers := numnodes := 1; consoleplayer := 0;
-                            ticdup := (-dup n) ? clamp(n,1,9) : 1; extratics := -extratic ? 1 : 0
-   -net p host...: netgame := true; consoleplayer := p-1; numnodes := 1 + number of hosts;
-                   numplayers := numnodes
-consoleplayer := displayplayer := doomcom.consoleplayer
-if netgame: D_ArbitrateNetStart()
-ticdup := doomcom.ticdup; maxsend := max(1, BACKUPTICS/(2*ticdup) - 1)
-for i < numplayers: playeringame[i] := true
-for i < numnodes:   nodeingame[i] := true
-```
-
-`D_ArbitrateNetStart` sets `autostart := true`. Player 0 (key player) repeatedly sends a
-setup packet (flag `NCMD_SETUP`) to all nodes until it has received any packet from each
-node 1..numnodes-1:
-
-| Field | Value |
+| Bits | Meaning |
 |---|---|
-| `retransmitfrom` | `startskill | (deathmatch << 6) | (nomonsters ? 0x20 : 0) | (respawnparm ? 0x10 : 0)` |
-| `starttic` | `startepisode * 64 + startmap` (byte) |
-| `player` | `VERSION` |
-| `numtics` | 0 |
+| 1 | fire |
+| 2 | use |
+| 4 | change weapon |
+| 8, 16, 32 | which weapon: its number from 0 to 7, times 8 |
 
-Other nodes wait for it; mismatched `player` (version) is fatal; they decode
-`startskill = rf & 15`, `deathmatch = (rf & 0xC0) >> 6`, `nomonsters = (rf & 0x20) != 0`,
-`respawnparm = (rf & 0x10) != 0`, `startmap = st & 0x3F`, `startepisode = st >> 6`.
-Pressing Escape during arbitration aborts.
+**Buttons**, if the bit 128 is set. Then nothing of the table above applies:
 
-### 6.2 Packet format (`doomdata_t`, host byte order)
+| Lowest two bits | Meaning |
+|---|---|
+| 1 | turn the pause on or off |
+| 2 | save the game. The bits 4, 8 and 16 hold the slot number times 4 |
+| 0 or 3 | nothing |
 
-| Offset | Size | Field |
+How a player moves, shoots and changes weapons after a command is in chapters 04 and 07. Those rules also turn the fist into the chainsaw
+and the
+shotgun into the super shotgun.
+
+**Speeds**
+
+| | Walking | Running |
 |---|---|---|
-| 0 | 4 | `checksum` (low 28 bits = checksum, always 0 on Unix; flags `NCMD_EXIT` 0x80000000, `NCMD_RETRANSMIT` 0x40000000, `NCMD_SETUP` 0x20000000, `NCMD_KILL` 0x10000000) |
-| 4 | 1 | `retransmitfrom` (low byte of tic) |
-| 5 | 1 | `starttic` (low byte of tic) |
-| 6 | 1 | `player` (bit 7 = drone) |
-| 7 | 1 | `numtics` |
-| 8 | 8·n | `cmds[numtics]` (ticcmd_t) |
+| forward, backward | 25 | 50 |
+| sideways | 24 | 40 |
 
-Packet length must equal `8 + 8*numtics`. Tic numbers are reconstructed by
-`ExpandTics(low)`: `delta = low - (maketic & 0xFF)`; if `|delta| ≤ 64` → `(maketic & ~0xFF) + low`;
-if `delta > 64` → `… - 256 + low`; if `delta < -64` → `… + 256 + low`.
+| Turning | Value per command |
+|---|---|
+| the first moments | 320 |
+| walking | 640 |
+| running | 1280 |
 
-`GetPackets` (per received packet, ignoring `NCMD_SETUP` packets): `netconsole = player & 0x7F`;
-on `NCMD_EXIT` mark node and player out of game, message "Player N left the game"
-(and stop demo recording); `NCMD_KILL` → fatal; record `nodeforplayer`; handle retransmit
-requests (`resendcount`, `RESENDCOUNT` = 10); drop duplicates/out-of-order
-(`realend <= nettics[node]`); if `realstart > nettics[node]` set `remoteresend[node]` and drop;
-else copy the new commands into `netcmds[netconsole][t % 12]` for
-`t = nettics[node] .. realend-1`.
+### 2.5 Making a command
 
-`D_QuitNetGame` (on quit/error, only if `netgame && usergame && !demoplayback`): sends
-`NCMD_EXIT` with `numtics = 0` to every in-game node 1.. four times, with a 1/70 s wait each.
+Everything starts at 0. The check value is the one that the game stored for this player (§10.4).
 
-### 6.3 `ticdup`
+1. **Run** holds if the run key or a run button is held, or if the setting `joyb_speed` is 20 or more ("always run"). **Strafe** holds if
+   the
+   strafe key or a strafe button is held.
+2. **How long a turn is held.** If a turn key or turn button is held or the joystick is to the left or right, the counter goes up by the
+   number
+   of tics per command (1, or the value of `-dup`). Otherwise it becomes 0. This also counts while strafe holds. Below 6 the turn value is
+   320.
+   From 6 on it is 640, or 1280 with run.
+3. **Right and left** (key or button, and separately the joystick). With strafe each one adds or subtracts the sideways speed. Without
+   strafe each
+   one subtracts (right) or adds (left) the turn value. Opposite directions cancel out. Key and joystick add up.
+4. **Forward and backward** by key, and separately by joystick, each add or subtract the forward speed.
+5. **Strafe left and strafe right** by key or button, and separately by the joystick's strafe axis, each subtract or add the sideways
+   speed.
+6. The next waiting chat letter is taken.
+7. **Fire** if a fire key or button is held. **Use** if a use key or button is held; this also sets the click count of the forward button
+   (step 10) to 0.
+8. **Weapon.** If a "next weapon" or "previous weapon" control was pressed since the last command and a level is shown, §2.6 gives the
+   number.
+   Otherwise the lowest held key of the eight weapon keys counts: key 1 gives number 0, key 8 gives number 7. Either way the bit for
+   changing is set. The next/previous request is then forgotten, also outside a level.
+9. The mouse button for forward adds the forward speed, the one for backward subtracts it.
+10. **Double click.** A double click of the mouse button for forward sets use. So does a double click of the strafe button of the
+    mouse or joystick. Each of the two has its own remembered position, timer and click count:
+    - If the button's position differs from the remembered one and the timer is above 1: remember the new position. If it is now down, the
+      count goes up
+      by 1. If the count is now 2, set use and make the count 0; otherwise make the timer 0.
+    - In every other case the timer goes up by the number of tics per command. If it is then above 20, the count becomes 0 and the
+      remembered position
+      becomes "up".
 
-With `ticdup = n > 1` one ticcmd drives `n` consecutive game tics; between the duplicated
-tics `chatchar` is cleared and any special-button command is cleared to 0 (§4.3). Turn
-acceleration and double-click timers count `ticdup` per built command.
+    The setting `dclick_use` 0 switches all of step 10 off.
+11. **Mouse movement.** Forward movement is added to forward. Movement to the right is doubled and added to sideways with strafe. Without
+    strafe it is multiplied by 8 and subtracted from turn. The movement is then used up.
+12. Forward and sideways are **both** limited to the running speed for forward (50, or as changed by turbo) in both directions. Then they
+    are stored in 8 bits.
+13. If a pause was asked for, the buttons become exactly 129. If saving was asked for, they become 130 plus slot × 4, and the pause is
+    lost. Fire, use and
+    weapon of this command are lost in both cases.
+14. While recording in the normal format, or with `-shorttics`, the turn is rounded: add the remainder kept from the last command, then
+    round to the nearest
+    multiple of 256, halves up. The difference between the wanted and the rounded value is kept for the next command. All of this has 16
+    bits.
 
-### 6.4 Consistency
+Consequences that must be kept:
 
-Each node puts `consistancy[consoleplayer][maketic % 12]` into its command; `G_Ticker`
-compares (only when `netgame && !netdemo && gametic % ticdup == 0 && gametic > 12`) and then
-stores the low 16 bits of `mo->x` (or `rndindex` if no `mo`). A mismatch is a fatal error.
-Demos do not store it.
+- Sideways can reach 50, more than the normal 40: hold strafe, a turn key and the strafe key of the same direction.
+- With turbo above 255 the running speed no longer fits in 8 bits. 256 or 257 percent gives 128, stored as −128, and so running forward
+  goes backward. In a recording this value is the end mark
+  (chapter 12).
 
-### 6.5 Single-player vs netgame differences that affect sync
+### 2.6 Next and previous weapon
 
-| Where | netgame | single player |
-|---|---|---|
-| `G_DoReborn` | respawn at a start spot (§8.5) | reload the whole level (`ga_loadlevel`) |
-| `P_Ticker` menu pause | never | pauses while menu open (not in demo playback) |
-| Cheats (`ST_Responder`) | disabled except `idclev` | enabled |
-| `P_SpawnMapThing` | spawns things flagged multiplayer-only (options & 16) | skips them |
-| Weapon pickups (ch. 07) | in coop / `deathmatch==1`, placed weapons stay | removed |
-| `G_DoCompleted` / WI | netgame stats screen | single stats |
+The order is fist, chainsaw, pistol, shotgun, super shotgun, chaingun, rocket launcher, plasma rifle, BFG, and then the fist again. The
+search starts at the
+next weapon, or at the carried one if no change is under way. It moves one place forward or back until it finds a weapon that can be
+chosen, or is back at the start.
 
-`netgame` is true during playback of a demo whose header has `playeringame[1]` set
-(chapter 12), so these rules apply to multiplayer demos.
+A weapon can't be chosen if the player doesn't own it. The super shotgun can't be chosen in Doom 1, and plasma rifle and BFG not in
+shareware. The
+fist can't be chosen by a player who owns the chainsaw and has no berserk.
 
----
+The number in the command is that of the weapon, except: chainsaw gives 0 like the fist, and super shotgun gives 2 like the shotgun.
 
-## 7. New game, level load
+## 3. One tic
 
-### 7.1 `G_InitNew(skill, episode, map)`
+### 3.1 Order
 
-```
-if paused: paused := false; S_ResumeSound()
-if skill > sk_nightmare: skill := sk_nightmare
-if gameversion >= exe_ultimate:              // ch16 §16.5.17 (the linuxdoom gamemode clamp is not the reference)
-    if episode == 0: episode := 4            // no other clamping
-else:
-    if episode < 1: episode := 1
-    if episode > 3: episode := 3
-if episode > 1 and gamemode == shareware: episode := 1
-if map < 1: map := 1
-if map > 9 and gamemode != commercial: map := 9
-M_ClearRandom()                     // rndindex := prndindex := 0  (both RNGs)
-respawnmonsters := (skill == sk_nightmare or respawnparm)
+1. Players who left a network game are taken out (§10.5).
+2. If the title loop wants its next step, it takes it now (§7).
+3. For each player in the game who waits to be reborn, in number order: rebirth (§5.1).
+4. Pending changes are carried out (§3.2).
+5. Each player in the game, in number order, gets a command (§3.3).
+6. The pause and save buttons are obeyed (§3.4).
+7. The current phase does its work:
+   - Level: the level itself (below), then status bar, automap and messages (chapter 10). These three also run if the level stands still.
+   - Intermission, finale and title page: chapter 10 and §7.
+8. The game clock goes up by 1.
 
-if fastparm or (skill == sk_nightmare and gameskill != sk_nightmare):
-    for s in S_SARG_RUN1 .. S_SARG_PAIN2 (state indices 477..489): states[s].tics >>= 1
-    mobjinfo[MT_BRUISERSHOT].speed := 20*FRACUNIT
-    mobjinfo[MT_HEADSHOT].speed    := 20*FRACUNIT
-    mobjinfo[MT_TROOPSHOT].speed   := 20*FRACUNIT
-else if skill != sk_nightmare and gameskill == sk_nightmare:
-    for s in 477..489: states[s].tics <<= 1
-    mobjinfo[MT_BRUISERSHOT].speed := 15*FRACUNIT
-    mobjinfo[MT_HEADSHOT].speed    := 10*FRACUNIT
-    mobjinfo[MT_TROOPSHOT].speed   := 10*FRACUNIT
+**The level** does this:
 
-for i in 0..3: players[i].playerstate := PST_REBORN
-usergame := true; paused := false; demoplayback := false
-automapactive := false; viewactive := true
-gameepisode := episode; gamemap := map; gameskill := skill
-skytexture := (commercial) ? (gamemap < 12 ? SKY1 : gamemap < 21 ? SKY2 : SKY3)
-                           : SKY<episode>  (1..4)
-G_DoLoadLevel()
-```
+1. If the game is paused, nothing.
+2. If the menu is open, also nothing, except in these cases: it is a network game, a recording is playing, or the local player's eye
+   height in the level is exactly raw 1.
+   That value is a mark that the player came alive from the previous level and hasn't had a tic here (§4.2).
+3. Each player in the game, in number order, acts (chapter 04).
+4. Objects and movers take their turn (chapter 04).
+5. The time limit counts (§5.2), then wall and floor animations, scrolling walls and switch buttons work (chapter 08).
+6. In deathmatch mode 2, items may return (chapter 04).
+7. The level clock goes up by 1.
 
-`gameskill` (the *previous* skill) is read before it is overwritten; its initial value at
-program start is 0 (`sk_baby`).
+### 3.2 Pending changes
 
-### 7.2 `G_DoLoadLevel`
+While a change is pending, it is carried out. If carrying it out leaves another one pending, that one follows at once, in the same tic.
 
-```
-skyflatnum := R_FlatNumForName("F_SKY1")
-if gamemode == commercial or gamemode == pack_tnt or gamemode == pack_plut:   // see quirk
-    skytexture := gamemap < 12 ? SKY1 : gamemap < 21 ? SKY2 : SKY3
-levelstarttic := gametic
-if wipegamestate == GS_LEVEL: wipegamestate := -1          // force wipe
-gamestate := GS_LEVEL
-for i in 0..3:
-    if playeringame[i] and players[i].playerstate == PST_DEAD: players[i].playerstate := PST_REBORN
-    players[i].frags[0..3] := 0                            // frags reset every level
-P_SetupLevel(gameepisode, gamemap, 0, gameskill)           // ch. 03/04
-displayplayer := consoleplayer
-starttime := I_GetTime()
-gameaction := ga_nothing
-clear gamekeydown[], joyxmove, joyymove, mousex, mousey, mousebuttons[], joybuttons[]
-sendpause := sendsave := paused := false
-```
+| Pending change | What happens |
+|---|---|
+| reload the level | the level starts again (§4.2) |
+| new game | §4.3 |
+| load, save | chapter 12 |
+| play a recording | chapter 12 |
+| level completed | §6.2 |
+| episode completed | the finale starts (chapter 10) |
+| go to the next level | §6.4 |
+| picture of the screen | it is saved to a file, and the local player gets the message "screen shot" |
 
-`P_SetupLevel` resets `leveltime := 0`, `totalkills/items/secret := 0`, every player's
-`killcount/itemcount/secretcount := 0`, sets `players[consoleplayer].viewz := 1`,
-`bodyqueslot := 0`, collects `playerstarts[]`/`deathmatchstarts[]`, spawns things (players
-via `P_SpawnPlayer`, which calls `G_PlayerReborn` for `PST_REBORN` players), and in
-deathmatch then spawns every in-game player with `players[i].mo := NULL;
-G_DeathMatchSpawnPlayer(i)` in index order (§8.4). The level lump is `MAPxx` (commercial,
-two digits) or `ExMy`.
+Two consequences:
 
-### 7.3 `G_DoNewGame` / `G_DeferedInitNew`
+- A change that is asked for during a tic, such as an exit, waits for the next tic. The rest of the current tic still runs.
+- If a level is started here, the same tic goes on: it takes the players' commands and runs the new level once.
 
-`G_DeferedInitNew(skill, ep, map)` stores `d_skill/d_episode/d_map` and sets
-`gameaction := ga_newgame`. Used by the menu and by the `idclev` cheat.
+### 3.3 Commands of a tic
 
-```
-G_DoNewGame():
-  demoplayback := false; netdemo := false; netgame := false; deathmatch := 0
-  playeringame[1] := playeringame[2] := playeringame[3] := false
-  respawnparm := false; fastparm := false; nomonsters := false
-  consoleplayer := 0
-  G_InitNew(d_skill, d_episode, d_map)
-  gameaction := ga_nothing
-```
+For each player in the game, in number order:
 
-### 7.4 Skill effects (summary, with cross-references)
+1. The player gets the command made for this tic. The command of a player who isn't in the game keeps its old content.
+2. If a recording plays, the command is read from it. If one is being made, the command is written to it (chapter 12).
+3. **Turbo warning.** A forward value above 50 marks the player. If the game clock is a multiple of 32, and the game clock ÷ 32 has the
+   player's number as remainder by 4, and the player is marked: the local player gets the message "*color*:  is turbo!" and the mark is
+   removed. *Color* is Green,
+   Indigo, Brown or Red for players 0 to 3, and two spaces follow the colon. Each level start removes all marks.
+4. In a network game that isn't a recording, the check value is compared (§10.4).
 
-| Effect | Condition | Where |
-|---|---|---|
-| Thing spawn filter bit | baby/easy → `MTF_EASY`(1); medium → `MTF_NORMAL`(2); hard/nightmare → `MTF_HARD`(4) | `P_SpawnMapThing` (`bit = 1` for baby, `4` for nightmare, else `1 << (skill-1)`) |
-| Ammo pickups doubled | baby, nightmare | `P_GiveAmmo` (ch. 07) |
-| Damage to players halved | baby | `P_DamageMobj` (ch. 07) |
-| Monster `reactiontime` = 0 at spawn | nightmare | `P_SpawnMobj` (ch. 04) |
-| Monsters respawn | nightmare or `-respawn` | `respawnmonsters` (ch. 04) |
-| Fast monsters | nightmare or `-fast` | `G_InitNew` (above) + `A_Chase` (ch. 06) |
+This happens in every phase. So intermission, finale and title pages also use up commands of a recording, and intermission and finale react
+to the buttons.
 
-### 7.5 Quirks to preserve (new game)
+### 3.4 Pause and save buttons
 
-- **Cumulative `-fast` halving.** With `fastparm` set, *every* `G_InitNew` halves the
-  demon/spectre state tics again (1→0, 2→1, …): a second new game, demo, `idclev` *before*
-  `fastparm` is cleared, or a savegame load (which calls `G_InitNew`) compounds it. Fast
-  settings are undone only by a transition *from* `gameskill == sk_nightmare` to a
-  non-nightmare skill. Starting a non-fast game after a `-fast` game keeps fast demons.
-  This matters for attract-mode demo sequences.
-- `G_DoNewGame` clears `fastparm/respawnparm/nomonsters`, so menu new game and `idclev`
-  drop those command-line options (but not already-halved state tics).
-- `M_ClearRandom` is called only by `G_InitNew`: single-player death reloads and
-  `G_DoWorldDone` level transitions do **not** reset the RNG.
-- **Sky bug:** `G_DoLoadLevel` compares `gamemode` (a `GameMode_t`) against `pack_tnt` (2)
-  and `pack_plut` (3), which numerically equal `commercial` and `retail`. In The Ultimate
-  DOOM (retail) every map therefore gets SKY1 (maps < 12). Visual only. (DOS v1.9 shows
-  per-episode skies; choose per chapter 13.)
+After all commands are there, for each player in the game, in number order, if the command has the bit 128:
 
----
+- **Pause** switches between paused and running. Music stops and goes on accordingly (chapter 11).
+- **Save** takes the slot number from the command and makes saving the pending change. The file is written at the start of the next
+  tic. If no name was entered on this computer, the saved game is called "NET GAME".
 
-## 8. Players: reborn, spawning, death respawn
+### 3.5 Keeping time
 
-### 8.1 `G_PlayerReborn(player)`
+There are 35 time steps per second. Step number = milliseconds since the start × 35 ÷ 1000, cut to a whole number.
 
-```
-save frags[4], killcount, itemcount, secretcount
-zero the whole player_t
-restore frags, killcount, itemcount, secretcount
-usedown := attackdown := true          // nothing happens until buttons are released
-playerstate := PST_LIVE
-health := MAXHEALTH (100)
-readyweapon := pendingweapon := wp_pistol
-weaponowned[wp_fist] := weaponowned[wp_pistol] := true
-ammo[am_clip] := 50
-maxammo[i] := maxammo_table[i] for all 4
-```
+For each new time step, the program handles the waiting reports (§2.2), then moves the menu's animation on, then makes one command (§2.5).
+It makes
+no command if more than 2 are already waiting to be used. So at most 3 can wait, and time that passes beyond that is lost, not caught up.
 
-`G_InitPlayer(p)` just calls `G_PlayerReborn(p)`.
+Then this repeats:
 
-### 8.2 `G_PlayerFinishLevel(player)` (from `G_DoCompleted`)
+1. If no command waits, wait for the next time step.
+2. Run one tic for every waiting command.
+3. Set the volume and direction of all sounds for the local player (chapter 11).
+4. Draw the picture (chapters 09 and 10). New time steps are looked after once more.
 
-`powers[*] := 0; cards[*] := false; mo->flags &= ~MF_SHADOW; extralight := 0;
-fixedcolormap := 0; damagecount := 0; bonuscount := 0`.
+Pictures show the game only between such groups of tics. At the start of the program, the first group of tics runs before anything is drawn.
 
-### 8.3 `G_CheckSpot(playernum, mthing)` → bool
+During a screen melt no tics run and no commands are made. Afterwards the rule above applies, so at most 3 tics follow at once.
 
-```
-if players[playernum].mo == NULL:                  // first spawn of the level (deathmatch start)
-    for i in 0 .. playernum-1:
-        if players[i].mo.x == mthing.x << 16 and players[i].mo.y == mthing.y << 16: return false
-    return true
-x := mthing.x << 16; y := mthing.y << 16
-if not P_CheckPosition(players[playernum].mo, x, y): return false
-if bodyqueslot >= BODYQUESIZE: P_RemoveMobj(bodyque[bodyqueslot % 32])     // flush old corpse
-bodyque[bodyqueslot % 32] := players[playernum].mo; bodyqueslot++
-ss := R_PointInSubsector(x, y)
-an := (uint32)(ANG45 * (mthing.angle / 45)) >> ANGLETOFINESHIFT    // wrapping; C int division; a multiple of 1024
-(xa, ya) := fog offset for an, table below         // NOT always finecosine/finesine
-mo := P_SpawnMobj(x + 20*xa, y + 20*ya, ss.sector.floorheight, MT_TFOG)   [RNG] (inside P_SpawnMobj)
-if players[consoleplayer].viewz != 1: S_StartSound(mo, sfx_telept)
-return true
-```
+With `-dup`, time steps, commands and the limits count in groups of that many tics.
 
-In the DOS executable `an` is signed, so the four angles from 180° up index before the start of the
-tables and read `finetangent`. All arithmetic wraps to int32 (`20*finetangent[0]` overflows):
+### 3.6 Without a clock
 
-| `an` | mapthing angle | `xa` | `ya` |
+With `-timedemo` each repetition makes exactly one command and runs exactly one tic, as fast as possible.
+
+## 4. Starting games and levels
+
+### 4.1 Starting a game
+
+This is used for a new game, for playing a recording and for loading a saved game. It is given a skill, an episode and a map.
+
+1. If the game is paused, the pause ends and music goes on.
+2. A skill above 4 becomes 4.
+3. The episode is corrected. From Ultimate Doom on, 0 becomes 4 and everything else stays. Before, less than 1 becomes 1 and more than 3
+   becomes 3. Then, in shareware, an
+   episode above 1 becomes 1.
+4. A map below 1 becomes 1. In Doom 1, a map above 9 becomes 9.
+5. **Both random sequences go back to their start.** This is the only place where that happens. A new level, a death and a reload don't do
+   it.
+6. Monsters come back if the skill is nightmare or the option `-respawn` is on.
+7. Fast monsters (§4.4).
+8. All four players wait to be reborn.
+9. The game isn't paused, no recording is playing, the automap is closed, and the game may be saved. Episode, map and skill are stored.
+10. The sky is chosen: in Doom II the texture `SKY` with number 1 for maps below 12, 2 for maps 12 to 20, 3 from map 21 on. In Doom 1 its
+    number is
+    the episode, or 1 for an episode outside 1 to 4.
+11. The level starts (§4.2).
+
+**An original mistake that must be kept:** the sky of Doom II is chosen only here. It doesn't change when the player walks on from level
+to level. After loading a saved game
+it fits the map.
+
+### 4.2 Starting a level
+
+1. The phase becomes "level". The next picture begins with a screen melt, even from level to level.
+2. Every dead player in the game now waits to be reborn. All players' frags become 0.
+3. The map is loaded and filled, as described in chapter 03: totals, the mark in the local player's eye height (raw 1), sounds and music,
+   level clock 0, map, things, players in deathmatch, specials. The map is called `MAP` with two digits in Doom II, and `E`*e*`M`*m* in
+   Doom 1.
+   Players who wait to be reborn get their starting values (§5.1) when their body is created.
+4. The viewed player becomes the local player. No change is pending.
+5. All keys and buttons count as released. Unused mouse movement and the joystick position are dropped. Requests for pause or saving are
+   dropped, and the game isn't paused.
+
+The starting values set the eye height to 0 and so erase the mark of step 3. So with an open menu a level stands still from its first tic,
+unless the local player came alive from the level before.
+
+### 4.3 New game from the menu or a cheat
+
+The new game is the pending change. When it is carried out:
+
+1. No recording plays, it isn't a network game, and the deathmatch mode is 0.
+2. Players 1, 2 and 3 are no longer in the game. The local player is number 0.
+3. The options `-respawn`, `-fast` and `-nomonsters` are switched off for good.
+4. The game starts (§4.1).
+
+### 4.4 Fast monsters
+
+This compares the new skill with the skill of the game before. When the program starts, that is 0.
+
+| Condition, first match counts | Effect |
+|---|---|
+| the option for fast monsters is on, or the skill changes **to** nightmare from another one | the durations of states 477 to 489 are halved; the missiles "baron shot", "cacodemon shot" and "imp shot" get speed 20 units |
+| the skill changes **from** nightmare to another one | the same durations are doubled; the missiles get speed 15, 10 and 10 units |
+| otherwise | nothing |
+
+The states are those in which the demon and the spectre walk, bite and feel pain. Halving rounds down. Other effects of fast monsters are
+in chapter 06.
+
+**Original mistakes that must be kept:**
+
+- With the option on, **every** start of a game halves the durations again, down to 0. This includes loading a saved game, and every
+  recording whose
+  header switches the option on.
+- Ending such a game doesn't undo anything. Only a change from nightmare to another skill doubles the durations and slows the missiles. 0
+  stays 0.
+
+## 5. Lives and the time limit
+
+### 5.1 Coming back after death
+
+A dead player waits to be reborn after pressing use (chapter 04). At the start of the next tic (§3.1 step 3):
+
+- **Not a network game:** reloading the level becomes the pending change, in place of any other. The whole level starts again (§4.2). The
+  random sequences are not reset.
+- **Network game:** the level goes on. The player gets a new body at once, as described in chapter 04: in deathmatch at a random deathmatch
+  start, otherwise at the own start or, if that isn't free, at the start of another player. The draws are made here, before any command of
+  the tic is read.
+
+In both cases the player gets the starting values of chapter 04: 100 health, fist, pistol, 50 bullets. Frags, kills, items and secrets
+stay, unless the level starts again. Every player gets these values at the start of a game too, because all of them wait to be reborn then
+(§4.1).
+
+### 5.2 Time limit
+
+It exists only in deathmatch with a limit above 0 minutes (`-timer`, `-avg`). Each level start sets it anew. When it runs out, the level
+ends as with a normal exit. Chapter 08 says how it counts.
+
+## 6. Finishing a level
+
+### 6.1 Exits
+
+Exit lines (chapter 08), the death of the last boss (chapter 06) and the time limit complete the level. There are two kinds, normal and
+secret. The secret exit counts as normal in a Doom II file without
+MAP31. Level completed becomes the pending change; the kind that was asked for last counts.
+
+### 6.2 When the level is completed
+
+1. Each player in the game loses all powers and keys. The body is no longer shadowed. Extra light, fixed light table, red flash counter
+   and pickup flash counter
+   become 0. Everything else stays.
+2. The automap closes.
+3. In Doom 1, completing map 8 of any episode completes the episode: the finale follows at once, without intermission. Nothing of the next
+   steps happens.
+4. In Doom 1, when map 9 is completed, all four players are noted as having visited the secret level.
+5. The next map is chosen (§6.3).
+6. The intermission starts (chapter 10). It is given: episode, completed map, next map, whether the local player has visited the secret
+   level, the level's
+   totals of kills, items and secrets, the par time, the local player's number, and for each of the four players: whether in the game,
+   kills, items, secrets, level clock, frags.
+
+### 6.3 The next map
+
+| Edition | Completed map | Normal exit | Secret exit |
 |---|---|---|---|
-| 0, 1024, 2048, 3072 | 0, 45, 90, 135 | `finecosine[an]` | `finesine[an]` |
-| 4096 | 180 | `finetangent[2048]` = 25 | `finetangent[0]` = −170910304 |
-| 5120 | 225 | `finetangent[3072]` = 65586 | `finetangent[1024]` = −65485 |
-| 6144 | 270 | `finesine[0]` = 25 | `finetangent[2048]` = 25 |
-| 7168 | 315 | `finesine[1024]` = 46358 | `finetangent[3072]` = 65586 |
+| Doom 1 | 1 to 7 | the following map | map 9 |
+| Doom 1 | 9 | episode 1: map 4. Episode 2: map 6. Episode 3: map 7. Episode 4: map 3 | map 9 again |
+| Doom II | 15 | 16 | 31 |
+| Doom II | 31 | 16 | 32 |
+| Doom II | 32 | 16 | unchanged |
+| Doom II | all others | the following map | unchanged |
 
-So a player who respawns facing west gets a fog far outside the map.
+"Unchanged" is an original mistake that must be kept: the next map is the one chosen at the last completed level since the program
+started, or map 1 if there was none.
+In Doom 1, map 9 of an episode above 4 also leaves it unchanged for the normal exit.
 
-`P_CheckPosition` is evaluated with the *dead* body as the test object (its radius/flags),
-and has the usual side effects of `P_CheckPosition` (globals `tmfloorz` etc., ch. 05).
+### 6.4 After the intermission
 
-### 8.4 `G_DeathMatchSpawnPlayer(playernum)`
+When the intermission ends, going to the next level becomes the pending change. If the exit was secret, the local player is noted as
+having visited the secret
+level.
 
-```
-selections := number of deathmatch starts collected (≤ 10)
-if selections < 4: fatal "Only %i deathmatch spots, 4 required"
-repeat 20 times:
-    i := P_Random() % selections                          [RNG]
-    if G_CheckSpot(playernum, &deathmatchstarts[i]):
-        deathmatchstarts[i].type := playernum + 1          // permanent modification
-        P_SpawnPlayer(&deathmatchstarts[i])                 [RNG] (P_SpawnMobj)
-        return
-P_SpawnPlayer(&playerstarts[playernum])                     [RNG] (P_SpawnMobj)
-```
+In Doom II a text screen comes first, at once and in place of the pending change, after maps 6, 11, 20 and 30, and after maps 15 and 31 if
+the exit was secret. When the text is finished, going to the next level is
+pending again; after map 30 the parade of monsters follows instead (chapter 10).
 
-### 8.5 `G_DoReborn(playernum)`
+Going to the next level makes the next map the current one and starts it (§4.2). Skill, players' weapons, ammo, health and armor, and the
+random sequences carry on.
 
-```
-if not netgame:
-    gameaction := ga_loadlevel            // whole level reloads, same skill/map, RNG not reset
-else:
-    players[playernum].mo.player := NULL  // detach corpse
-    if deathmatch: G_DeathMatchSpawnPlayer(playernum); return
-    if G_CheckSpot(playernum, &playerstarts[playernum]):
-        P_SpawnPlayer(&playerstarts[playernum]); return
-    for i in 0..3:
-        if G_CheckSpot(playernum, &playerstarts[i]):
-            playerstarts[i].type := playernum + 1     // pretend to be that start
-            P_SpawnPlayer(&playerstarts[i])
-            playerstarts[i].type := i + 1
-            return
-    P_SpawnPlayer(&playerstarts[playernum])          // will be stuck inside something
-```
+### 6.5 Par times
 
-`P_SpawnPlayer` (ch. 04) calls `G_PlayerReborn` because `playerstate == PST_REBORN`
-(set by `P_DeathThink` when use is pressed), creates the mobj (one [RNG] in
-`P_SpawnMobj`), sets angle `ANG45*(angle/45)`, color translation from `type`, gives all
-keys in deathmatch, etc.
-
-Deathmatch level timer (`P_SpawnSpecials`, `P_UpdateSpecials`): if `deathmatch` and `-avg`,
-`levelTimeCount = 20*60*35`; if `deathmatch` and `-timer n`, `levelTimeCount = n*60*35`
-(`-timer` wins as it is processed second). Each `P_UpdateSpecials` decrements it and calls
-`G_ExitLevel` when it reaches exactly 0 (so `-timer 0` never ends).
-
-### 8.6 Quirks to preserve (players)
-
-- The first-spawn branch of `G_CheckSpot` dereferences `players[i].mo` for every
-  `i < playernum` without checking `playeringame[i]` (crash in the original if a lower
-  player is absent; a reimplementation should skip absent players).
-- `G_DoReborn`'s loop re-tests the player's own start (already failed) and on success
-  pushes a body into the queue and spawns a fog **per successful check only**.
-- `deathmatchstarts[i].type` is overwritten and never restored.
-- Body queue: the 33rd netgame respawn removes the oldest queued corpse (even if it has
-  been gibbed / is a different object state).
-
----
-
-## 9. Level completion and transitions
-
-### 9.1 Exits
-
-```
-G_ExitLevel():        secretexit := false; gameaction := ga_completed
-G_SecretExitLevel():  secretexit := not (gamemode == commercial and W_CheckNumForName("map31") < 0)
-                      gameaction := ga_completed
-```
-
-Callers: exit linedef specials (switch/walkover), `A_BossDeath`/`A_BrainDie` (ch. 06/08),
-deathmatch timer.
-
-### 9.2 `G_DoCompleted`
-
-```
-gameaction := ga_nothing
-for in-game players: G_PlayerFinishLevel(i)
-if automapactive: AM_Stop()
-if gamemode != commercial:
-    if gamemap == 8: gameaction := ga_victory; return        // no intermission after ExM8
-    if gamemap == 9: for all 4 players: players[i].didsecret := true
-wminfo.didsecret := players[consoleplayer].didsecret
-wminfo.epsd := gameepisode - 1; wminfo.last := gamemap - 1
-// wminfo.next is 0-based
-if commercial:
-    if secretexit:
-        if gamemap == 15: next := 30         // MAP31
-        if gamemap == 31: next := 31         // MAP32
-        (other maps: wminfo.next is NOT assigned — keeps its previous value)
-    else:
-        if gamemap == 31 or 32: next := 15   // MAP16
-        else: next := gamemap                // MAP(n+1)
-else:
-    if secretexit: next := 8                 // ExM9
-    else if gamemap == 9: next := {E1: 3, E2: 5, E3: 6, E4: 2}[gameepisode]   // E1M4, E2M6, E3M7, E4M3
-    else: next := gamemap
-wminfo.maxkills/maxitems/maxsecret := totalkills/totalitems/totalsecret; maxfrags := 0
-wminfo.partime := 35 * (commercial ? cpars[gamemap-1] : pars[gameepisode][gamemap])
-wminfo.pnum := consoleplayer
-for i in 0..3: plyr[i] := {in: playeringame[i], skills: killcount, sitems: itemcount,
-                           ssecret: secretcount, stime: leveltime, frags: frags[0..3]}
-gamestate := GS_INTERMISSION; viewactive := false; automapactive := false
-WI_Start(&wminfo)
-```
-
-Par times (seconds):
+In seconds. The intermission gets them multiplied by 35.
 
 | Doom 1 | M1 | M2 | M3 | M4 | M5 | M6 | M7 | M8 | M9 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1002,296 +531,309 @@ Par times (seconds):
 | E2 | 90 | 90 | 90 | 120 | 90 | 360 | 240 | 30 | 170 |
 | E3 | 90 | 45 | 90 | 150 | 90 | 90 | 165 | 30 | 135 |
 
-(`pars[4][10]`, row 0 and column 0 are zero. Episode 4 indexes `pars[4]`, past the end of
-the array — the par is not displayed for episode 4 (ch. 10), so its value is irrelevant.)
+| Doom II maps | +1 | +2 | +3 | +4 | +5 | +6 | +7 | +8 | +9 | +10 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 30 | 90 | 120 | 120 | 90 | 150 | 120 | 120 | 270 | 90 |
+| 10 | 210 | 150 | 150 | 150 | 210 | 150 | 420 | 150 | 210 | 150 |
+| 20 | 240 | 150 | 180 | 150 | 150 | 300 | 330 | 420 | 300 | 180 |
+| 30 | 120 | 30 | | | | | | | | |
 
-Doom II `cpars[32]` (MAP01..MAP32):
-`30,90,120,120,90,150,120,120,270,90, 210,150,150,150,210,150,420,150,210,150,
-240,150,180,150,150,300,330,420,300,180, 120,30`.
+Episode 4 has no par times; map *m* gets the Doom II time of map *m* + 1, but the intermission doesn't show it (chapter 10). MAP33, which
+some files have, gets the raw value −168538955 without
+multiplying.
 
-### 9.3 `G_WorldDone` (called by the intermission when it finishes) and `G_DoWorldDone`
+## 7. The title loop
 
-```
-G_WorldDone():
-  gameaction := ga_worlddone
-  if secretexit: players[consoleplayer].didsecret := true
-  if commercial:
-      if gamemap in {15, 31} and secretexit, or gamemap in {6, 11, 20, 30}:
-          F_StartFinale()          // sets gameaction := ga_nothing, gamestate := GS_FINALE
+Without a game to start, the program shows title pages and plays the recordings of the game file in turn. A step is taken at the start of
+the next tic after the one before has ended.
 
-G_DoWorldDone():
-  gamestate := GS_LEVEL
-  gamemap := wminfo.next + 1
-  G_DoLoadLevel()
-  gameaction := ga_nothing; viewactive := true
-```
+Each step first does this: the local player is alive, the game isn't paused and can't be saved, and any pending change is dropped. Then:
 
-In DOOM II the finale text screen, when skipped (any `players[i].cmd.buttons` nonzero after
-`finalecount > 50`), sets `ga_worlddone` (or starts the cast for MAP30) — chapter 10.
-Doom 1 `ga_victory` (ExM8) → `F_StartFinale` → end sequence; the game does not continue.
-
-### 9.4 Next-map summary
-
-| Mode | From | Normal exit | Secret exit |
-|---|---|---|---|
-| Doom 1 | ExM1–ExM7 | ExM(n+1) | ExM9 |
-| Doom 1 | ExM8 | finale (no intermission) | finale |
-| Doom 1 | E1M9/E2M9/E3M9/E4M9 | E1M4/E2M6/E3M7/E4M3 | ExM9 again |
-| Doom 2 | MAP15 | MAP16 | MAP31 (text screen first) |
-| Doom 2 | MAP31 | MAP16 | MAP32 (text screen first) |
-| Doom 2 | MAP32 | MAP16 | previous `wminfo.next` (quirk) |
-| Doom 2 | other | MAP(n+1) (text after 6, 11, 20; cast after 30) | previous `wminfo.next` (quirk) |
-
-### 9.5 Quirks to preserve (transitions)
-
-- Doom 2 secret exit on a map other than 15/31 leaves `wminfo.next` unchanged (value
-  from the last completed level; 0 = MAP01 at program start).
-- Doom 1 secret exit from ExM9 goes to ExM9 again.
-- `didsecret` is set for all four players when leaving ExM9.
-- `frags` are cleared on every level load, `killcount` etc. in `P_SetupLevel`.
-
----
-
-## 10. Title / attract loop
-
-### 10.1 `D_StartTitle`, `D_AdvanceDemo`, `D_PageTicker`
-
-```
-D_StartTitle():  gameaction := ga_nothing; demosequence := -1; D_AdvanceDemo()
-D_AdvanceDemo(): advancedemo := true          // acted on at the start of the next tic (§4.3)
-D_PageTicker():  if --pagetic < 0: D_AdvanceDemo()       // called from G_Ticker in GS_DEMOSCREEN
-D_PageDrawer():  draw patch `pagename` at (0,0)
-```
-
-A page with `pagetic = N` is therefore ticked `N+1` times before the advance is requested.
-
-### 10.2 `D_DoAdvanceDemo`
-
-```
-players[consoleplayer].playerstate := PST_LIVE
-advancedemo := false; usergame := false; paused := false; gameaction := ga_nothing
-demosequence := (demosequence + 1) % ((gameversion == exe_ultimate or gameversion == exe_final) ? 7 : 6)
-// (see ch16 §16.5.19; not gamemode == retail)
-```
-
-| `demosequence` | shareware / registered / indetermined | retail | commercial |
-|---|---|---|---|
-| 0 | page `TITLEPIC`, 170 tics, music `mus_intro` | same | page `TITLEPIC`, 385 tics (35·11), music `mus_dm2ttl` |
-| 1 | play `demo1` | same | same |
-| 2 | page `CREDIT`, 200 | same | same |
-| 3 | play `demo2` | same | same |
-| 4 | page `HELP2`, 200 (page `CREDIT` if `gameversion >= exe_ultimate`) | page `CREDIT`, 200 | page `TITLEPIC`, 385, music `mus_dm2ttl` |
-| 5 | play `demo3` | same | same |
-| 6 | — | play `demo4` | — |
-
-Pages set `gamestate := GS_DEMOSCREEN`. "Play" means `G_DeferedPlayDemo(name)` (chapter
-12); the demo ends via `G_CheckDemoStatus`, which calls `D_AdvanceDemo`. Music is started
-only where listed (DOOM 1 page 2/4 keep playing the intro music).
-
-During the attract loop any key / mouse button / joystick button opens the menu
-(`G_Responder`, §2.5). In a commercial IWAD lacking `map01`, all input is ignored (§2.1).
-
----
-
-## 11. Configuration file (`M_LoadDefaults` / `M_SaveDefaults`)
-
-File: `-config <file>` or `$HOME/.doomrc`. `M_LoadDefaults` first sets every entry to its
-default, then reads lines with `fscanf("%79s %[^\n]\n")`: a name and the rest of the line.
-Value parsing: starts with `"` → string (quotes stripped: first char removed and last char
-of the line truncated); starts with `0x` → hex; otherwise `%i` (decimal, or `0x`/leading-0
-octal). Unknown names are ignored. `M_SaveDefaults` (on quit) writes `name\t\tvalue` per
-entry in table order; strings as `"text"`. (An entry is treated as a string iff its
-*default* value lies outside `(-0xfff, 0xfff)`, i.e. is a pointer.)
-
-| Name | Variable | Default |
+| Step | Doom 1 | Doom II |
 |---|---|---|
-| `mouse_sensitivity` | mouseSensitivity | 5 |
-| `sfx_volume` | snd_SfxVolume | 8 |
-| `music_volume` | snd_MusicVolume | 8 |
-| `show_messages` | showMessages | 1 |
-| `key_right` | key_right | 0xAE (174, right arrow) |
-| `key_left` | key_left | 0xAC (172) |
-| `key_up` | key_up | 0xAD (173) |
-| `key_down` | key_down | 0xAF (175) |
-| `key_strafeleft` | key_strafeleft | `,` (44) |
-| `key_straferight` | key_straferight | `.` (46) |
-| `key_fire` | key_fire | KEY_RCTRL (157) |
-| `key_use` | key_use | space (32) |
-| `key_strafe` | key_strafe | KEY_RALT (184) |
-| `key_speed` | key_speed | KEY_RSHIFT (182) |
-| `sndserver` | sndserver_filename | `"sndserver"` (platform) |
-| `mb_used` | mb_used | 2 (zone MB; platform) |
-| `mousedev` | mousedev | `"/dev/ttyS0"` (Linux only) |
-| `mousetype` | mousetype | `"microsoft"` (Linux only) |
-| `use_mouse` | usemouse | 1 |
-| `mouseb_fire` | mousebfire | 0 |
-| `mouseb_strafe` | mousebstrafe | 1 |
-| `mouseb_forward` | mousebforward | 2 |
-| `use_joystick` | usejoystick | 0 |
-| `joyb_fire` | joybfire | 0 |
-| `joyb_strafe` | joybstrafe | 1 |
-| `joyb_use` | joybuse | 3 |
-| `joyb_speed` | joybspeed | 2 |
-| `screenblocks` | screenblocks | 9 |
-| `detaillevel` | detailLevel | 0 |
-| `snd_channels` | numChannels | 3 |
-| `usegamma` | usegamma | 0 |
-| `chatmacro0`..`chatmacro9` | chat_macros[0..9] | `HUSTR_CHATMACRO0..9`: "No", "I'm ready to kick butt!", "I'm OK.", "I'm not looking too good!", "Help!", "You suck!", "Next time, scumbag...", "Come here!", "I'll take care of it.", "Yes" |
+| 1 | page `TITLEPIC`, 170 tics, music `intro` | page `TITLEPIC`, 385 tics, music `dm2ttl` |
+| 2 | recording `DEMO1` | the same |
+| 3 | page `CREDIT`, 200 tics | the same |
+| 4 | recording `DEMO2` | the same |
+| 5 | page, 200 tics: `CREDIT` from Ultimate Doom on, `HELP2` before | page `TITLEPIC`, 385 tics, music `dm2ttl` |
+| 6 | recording `DEMO3` | the same |
+| 7 | recording `DEMO4`, only in the version Ultimate Doom (and the first Final Doom, chapter 16) | – |
 
-None of these affect game state directly; they only shape the ticcmds produced.
+After the last step it begins again with step 1. A step without music in the table leaves the music as it is.
 
----
+A page is shown for **one tic more** than the table says: the counter goes down by 1 per tic, starting in the tic in which the page
+appears, and the page ends when it falls below 0. The page is a full picture
+drawn at the top left corner.
 
-## 12. Cheats
+A recording becomes the pending change and so starts in the same tic. When it ends, the next step follows at the start of the next tic;
+what the end of a recording resets is in chapter 12. A
+missing recording is a fatal error, also in step 7.
 
-### 12.1 Matching algorithm (`cht_CheckCheat`)
+## 8. Settings
 
-Each cheat is a byte sequence stored **scrambled**, with a cursor `p` (initially the
-start). `SCRAMBLE(a)` permutes the 8 bits of `a`:
+### 8.1 The file
 
-```
-SCRAMBLE(a) = ((a&1)<<7) + ((a&2)<<5) + (a&4) + ((a&8)<<1)
-            + ((a&16)>>1) + (a&32) + ((a&64)>>5) + ((a&128)>>7)
-```
+The settings are in the text file `default.cfg` in the user's settings folder, or in the file given with `-config`. It is read at the
+start and written when the program ends
+normally. A missing file is no error.
 
-Special bytes in a sequence: `1` = start of parameter area, `0` = parameter slot,
-`0xFF` = end.
+Each line has a name, white space, and a value up to the end of the line. Unknown names and lines without a value are ignored. Characters
+at the end that can't be
+printed are removed. Text stands in double quotes, which are removed. Numbers are decimal, hexadecimal after `0x`, or octal after a
+leading 0.
 
-```
-cht_CheckCheat(cht, key):        // key = (char) ev.data1
-    if *p == 0:                  // parameter slot: store raw key
-        *p := key; p++
-    else if SCRAMBLE((uint8)key) == *p:
-        p++
-    else:
-        p := start               // the mismatching key is NOT re-tested against byte 0
-    if *p == 1: p++              // skip parameter marker
-    else if *p == 0xFF:
-        p := start; return 1
-    return 0
+When writing, each setting gets one line: the name, spaces up to column 30 (at least one), the value.
 
-cht_GetParam(cht, buf):          // copy parameter bytes after marker 1, zeroing them
-    q := position after the byte 1
-    repeat: c := *q; *buf++ := c; *q++ := 0   while c != 0 and *q != 0xFF
-    if *q == 0xFF: *buf := 0
-```
+Keys are stored as keyboard numbers (scan codes). Anything outside 0 to 127, and any number not listed, means "no key".
 
-Equivalent plaintext (an implementation can compare plaintext with identical cursor
-semantics):
+| Number | Key | Number | Key |
+|---|---|---|---|
+| 1 | Escape | 51, 52, 53 | `,` `.` `/` |
+| 2 to 11 | 1 to 9, 0 | 55 | keypad `*` |
+| 12, 13 | `-` `=` | 56 | Alt |
+| 14, 15 | Backspace, Tab | 57 | space |
+| 16 to 25 | q w e r t y u i o p | 58 | Caps Lock |
+| 26, 27 | `[` `]` | 59 to 68 | F1 to F10 |
+| 28 | Enter | 69, 70 | Pause, Scroll Lock |
+| 29 | Ctrl | 71, 72, 73 | Home, up, Page Up |
+| 30 to 38 | a s d f g h j k l | 74, 75, 76 | `-`, left, keypad 5 |
+| 39, 40, 41 | `;` `'` and the backtick | 77, 78, 79 | right, keypad `+`, End |
+| 42, 54 | Shift (written as 54) | 80, 81 | down, Page Down |
+| 43 | `\` | 82, 83 | Insert, Delete |
+| 44 to 50 | z x c v b n m | 87, 88, 126 | F11, F12, Print Screen |
 
-| Cheat | Plaintext | Params |
+### 8.2 The settings
+
+Mouse and joystick buttons are numbered from 0. −1 means "no button".
+
+| Name | Meaning | Default |
 |---|---|---|
-| `cheat_mus` | `idmus` | 2 chars |
-| `cheat_god` | `iddqd` | |
-| `cheat_ammo` | `idkfa` | |
-| `cheat_ammonokey` | `idfa` | |
-| `cheat_noclip` | `idspispopd` | |
-| `cheat_commercial_noclip` | `idclip` | |
-| `cheat_powerup[0..5]` | `idbeholdv`, `idbeholds`, `idbeholdi`, `idbeholdr`, `idbeholda`, `idbeholdl` | |
-| `cheat_powerup[6]` | `idbehold` | |
-| `cheat_choppers` | `idchoppers` | |
-| `cheat_clev` | `idclev` | 2 chars |
-| `cheat_mypos` | `idmypos` | |
+| `mouse_sensitivity` | mouse speed (§2.2) | 5 |
+| `sfx` + `_volume`, `music_volume` | loudness of sounds and of music, 0 to 15. The first name is one word | 8, 8 |
+| `show_messages` | messages on | 1 |
+| `key_right`, `key_left`, `key_up`, `key_down` | turn and walk | arrow keys (77, 75, 72, 80) |
+| `key_strafeleft`, `key_straferight` | step sideways | `,` and `.` (51, 52) |
+| `key_fire` | fire | Ctrl (29) |
+| `key_use` | use | space (57) |
+| `key_strafe` | strafe while held | Alt (56) |
+| `key_speed` | run while held | Shift (54) |
+| `use_mouse` | mouse on | 1 |
+| `mouseb_fire`, `mouseb_strafe`, `mouseb_forward` | mouse buttons | 0, 1, 2 |
+| `use_joystick` | joystick on | 0 |
+| `joyb_fire`, `joyb_strafe`, `joyb_use`, `joyb_speed` | joystick buttons | 0, 1, 3, 2 |
+| `screenblocks` | size of the view (chapter 09) | 9 |
+| `detaillevel` | 0 high, 1 low | 0 |
+| `snd_channels` | sounds at the same time | 8 |
+| `usegamma` | brightness level, 0 to 4 | 0 |
+| `chatmacro0` to `chatmacro9` | ready-made chat messages | see below |
 
-Keys must arrive as lower-case codes. Parameter slots accept any key.
+The chat messages 0 to 9 are: "No", "I'm ready to kick butt!", "I'm OK.", "I'm not looking too good!", "Help!", "You suck!", "Next time,
+scumbag...", "Come here!", "I'll take care of it.",
+"Yes".
 
-### 12.2 `ST_Responder` cheat dispatch (keydown events while `gamestate == GS_LEVEL` and the chat did not eat the key)
+**Further controls**, which the DOS version didn't have. They may be kept in a second file (`-extraconfig`):
 
-`plyr = &players[consoleplayer]`. Each `cht_CheckCheat` call advances only that cheat's
-cursor, so evaluation order (and short-circuiting) matters:
+| Name | Default |
+|---|---|
+| `mouseb_speed` | 3 |
+| `mouseb_strafeleft`, `mouseb_straferight`, `mouseb_turnleft`, `mouseb_turnright`, `mouseb_backward`, `mouseb_use`, `mouseb_prevweapon`, `mouseb_nextweapon` | −1 |
+| `joyb_strafeleft`, `joyb_straferight`, `joyb_prevweapon`, `joyb_nextweapon` | −1 |
+| `dclick_use` | 1 |
+| `key_pause`, `key_spy` (change the view), `key_demo_quit` (end a recording, chapter 12) | Pause, F12, q |
+| `key_weapon1` to `key_weapon8` | keys 1 to 8 |
+| `key_prevweapon`, `key_nextweapon` | none |
 
-```
-if ev.type == ev_keydown:
-  if not netgame:
-    if   check(god):        toggle CF_GODMODE; if now on: (if plyr.mo: plyr.mo.health := 100); plyr.health := 100; msg STSTR_DQDON
-                            else msg STSTR_DQDOFF
-    elif check(ammonokey):  armorpoints := 200; armortype := 2; weaponowned[0..8] := true;
-                            ammo[i] := maxammo[i] (all 4); msg STSTR_FAADDED
-    elif check(ammo):       same as idfa + cards[0..5] := true; msg STSTR_KFAADDED
-    elif check(mus):        msg STSTR_MUS; get param a,b
-                            commercial: n := (a-'0')*10 + (b-'0'); if n > 35: msg STSTR_NOMUS
-                                        else S_ChangeMusic(mus_runnin + n - 1, looping)
-                            else: n := (a-'1')*9 + (b-'1'); if n > 31: msg STSTR_NOMUS
-                                        else S_ChangeMusic(mus_e1m1 + n, looping)
-    elif check(noclip) or check(commercial_noclip):     // || short-circuits
-                            toggle CF_NOCLIP; msg STSTR_NCON / STSTR_NCOFF
-    for i in 0..5:          // every one checked, no else
-      if check(powerup[i]):
-          if plyr.powers[i] == 0: P_GivePower(plyr, i)          // ch. 07
-          else if i != pw_strength: plyr.powers[i] := 1        // expires next tic
-          else: plyr.powers[i] := 0
-          msg STSTR_BEHOLDX
-    if   check(powerup[6]): msg STSTR_BEHOLD
-    elif check(choppers):   weaponowned[wp_chainsaw] := true; powers[pw_invulnerability] := 1; msg STSTR_CHOPPERS
-    elif check(mypos):      msg "ang=0x%x;x,y=(0x%x,0x%x)" of the console player's mo
-  if check(clev):                                     // NOT guarded by !netgame
-      get param a,b
-      commercial: epsd := 0; map := (a-'0')*10 + (b-'0')
-      else:       epsd := a-'0'; map := b-'0'
-      if epsd < 1 or map < 1: return false
-      retail:     reject if epsd > 4 or map > 9
-      registered: reject if epsd > 3 or map > 9
-      shareware:  reject if epsd > 1 or map > 9
-      commercial: reject if epsd > 1 or map > 34
-      msg STSTR_CLEV; G_DeferedInitNew(gameskill, epsd, map)
-return false                                          // key continues to G_Responder's key handling
-```
+Keys for the menu, automap and chat are in chapter 10. Settings for window, devices and folders are free to choose.
 
-Power indices: 0 invulnerability (v), 1 strength (s), 2 invisibility (i), 3 ironfeet/rad
-suit (r), 4 allmap (a), 5 infrared/lite-amp (l).
+Settings never influence the game directly. They only change which commands the local player gives.
 
-### 12.3 Quirks to preserve (cheats)
+## 9. Cheats
 
-- **`idclev` never works in DOOM II under linuxdoom-1.10**: `epsd = 0` fails the `epsd < 1`
-  check. (Whether to fix is a chapter 13 decision; DOS v1.9 accepted it.)
-- `idchoppers` invulnerability is the value 1 (one tic), not a full duration.
-- `idfa`/`idkfa` give all nine weapons including the super shotgun in DOOM 1, and set ammo
-  to `maxammo` (doubled if the backpack was taken).
-- `idmus` with digits giving negative indices is not rejected (only the upper bound is
-  checked).
-- Cheats are not stored in ticcmds: using a cheat while recording desyncs the demo; in
-  `-playdemo` (singledemo) keys reach `ST_Responder` and cheats can alter the playback.
-- `idclev` works in netgames (only locally) and, via `G_DoNewGame`, ends the netgame state.
-- Since `ST_Responder` returns false, cheat letters also set `gamekeydown[]` (harmless
-  except for keys bound to actions, e.g. `'1'..'8'` typed as `idclev` parameters also
-  request a weapon change on the same tic).
+### 9.1 Recognizing them
 
----
+Every key that goes down during a level, and that the chat didn't take, is compared with the cheats. Each cheat has its own progress:
 
-## 13. Quirks to preserve (chapter summary)
+- If the key is the next letter of the cheat, the progress goes up by one.
+- Otherwise the progress goes back to the start. The wrong key is **not** tried again as a first letter. So `iiddqd` doesn't work.
+- `idclev` and `idmus` then take two more keys, whatever they are.
+- After the last key the cheat happens, and its progress starts again.
 
-1. Game actions raised during a tic run at the start of the next `G_Ticker`; after a level
-   load inside `G_Ticker` the same tic reads a ticcmd and runs `P_Ticker`.
-2. Ticcmds (and demo bytes) are consumed in every gamestate, including intermission/finale.
-3. `M_ClearRandom` only in `G_InitNew`; single-player death reload keeps the RNG running.
-4. Cumulative fast-monster halving with `-fast` (§7.5).
-5. Doom 2 secret exits from maps other than 15/31 reuse a stale `wminfo.next`.
-6. Strafe-50 clamp; `-turbo` int8 wrap.
-7. Ultimate DOOM sky forced to SKY1 by the enum mix-up in `G_DoLoadLevel` (visual).
-8. `idclev` broken in DOOM II; `idchoppers` 1-tic invulnerability.
-9. Consistency uses `rndindex` (menu RNG index) when a player has no `mo`.
-10. `G_SecretExitLevel` in DOOM II without a `map31` lump becomes a normal exit.
+Keys count without Shift. Progress survives the end of a level.
 
----
+### 9.2 Where they work
 
-## 14. Verification
+Cheats never work in a network game. All except `idclev` also don't work on nightmare skill. Where a cheat doesn't work, its progress
+stands still.
 
-- With no input, single player: `netcmds[0][t%12]` is all-zero except `consistancy`;
-  the game advances exactly one `G_Ticker` per `I_GetTime` tic.
-- Holding the right arrow produces `angleturn` = −320 on the first 5 tics (`turnheld`
-  1..5 < 6), then −640 (or −1280 with run) from the 6th tic on (`ticdup` = 1).
-- Run + forward produces `forwardmove = 50`; run + strafe key + strafe-modified turn key
-  produces `sidemove = 50`; walk strafe produces 24.
-- Pressing `'3'` produces `buttons = 0x04 | (2<<3) = 0x14`.
-- Pause key produces exactly one ticcmd with `buttons = 0x81`; save in slot 3 produces
-  `0x80 | 0x02 | (3<<2) = 0x8E`, and the file is written at the start of the following tic.
-- Attract loop of a retail IWAD: TITLEPIC 171 tics → DEMO1 → CREDIT 201 tics → DEMO2 →
-  CREDIT → DEMO3 → DEMO4 → TITLEPIC …; commercial: TITLEPIC 386 tics, … , TITLEPIC, DEMO3.
-- `G_InitNew` resets `prndindex` to 0: the first `P_Random()` after a new game returns
-  `rndtable[1]` = 8.
-- Starting with `-fast -skill 4` (medium): `states[477].tics` is halved once; starting a
-  second new game with `fastparm` still set halves it again.
-- E1M9 normal exit → E1M4; E2M9 → E2M6; E3M9 → E3M7; E4M9 → E4M3; MAP15 secret → MAP31;
-  MAP31 secret → MAP32; MAP32 → MAP16.
-- Death in single player reloads the map with the RNG index continuing (not reset).
-- `cht_CheckCheat`: typing `iiddqd` does **not** trigger god mode; `iddqd` does.
+A cheat acts at once, between two tics, and isn't part of any command. So a recording made with cheats gets out of step, and cheats typed
+while a recording from the command line plays change its course.
+
+### 9.3 Order
+
+A key is offered to the cheats in this order. In a group marked "first only", the cheats after the one that happens don't get this key and
+keep their progress.
+
+1. First only: `iddqd`, `idfa`, `idkfa`, `idmus`, walking through walls.
+2. All six: `idbeholdv`, `idbeholds`, `idbeholdi`, `idbeholdr`, `idbeholda`, `idbeholdl`.
+3. First only: `idbehold`, `idchoppers`, `idmypos`.
+4. `idclev`.
+
+### 9.4 What they do
+
+All of them act on the local player and show a message.
+
+| Cheat | Effect | Message |
+|---|---|---|
+| `iddqd` | switches "cannot be hurt" on or off. Switching it on sets the health of the player and the body to 100 | "Degreelessness Mode On" or "Degreelessness Mode Off" |
+| `idfa` | armor 200 of class 2, all nine weapons, every ammo at the player's maximum | "Ammo (no keys) Added" |
+| `idkfa` | the same and all six keys | "Very Happy Ammo Added" |
+| `idspispopd` in Doom 1, `idclip` in Doom II | switches walking through walls on or off | "No Clipping Mode ON" or "No Clipping Mode OFF" |
+| `idbeholdv`, `s`, `i`, `r`, `a`, `l` | in this order: invulnerability, berserk, partial invisibility, radiation suit, computer map, light visor. If the player doesn't have the power, it is given as by its item (chapter 07). If the player has it, berserk becomes 0, and any other becomes 1 and so ends on the next tic | "Power-up Toggled" |
+| `idbehold` | nothing, only the message | "inVuln, Str, Inviso, Rad, Allmap, or Lite-amp" |
+| `idchoppers` | gives the chainsaw. Invulnerability becomes 1, so it lasts a single tic, also if more was left | "... doesn't suck - GM" |
+| `idmypos` | nothing, only the message | "ang=0x*a*;x,y=(0x*x*,0x*y*)" with angle, x and y of the body in lower-case hexadecimal |
+| `idmus` + 2 keys | changes the music (§9.5) | "Music Change", or "impossible selection" in capital letters |
+| `idclev` + 2 keys | starts a new game (§9.6) | "Changing Level..." |
+
+`idfa` and `idkfa` also give weapons that the edition doesn't have.
+
+A patch can change the key sequences (chapter 15).
+
+### 9.5 Music
+
+The value of a key is its character code minus that of "0". *a* is the first key, *b* the second.
+
+- **Doom II, and Doom 1 before Ultimate Doom:** number *n* = 10 × *a* + *b*. If *n* is above 35, the selection is impossible. Otherwise
+  the piece is the one *n* − 1 places after `runnin` in `music.json`.
+- **From Ultimate Doom on, in Doom 1:** number *n* = 9 × (*a* − 1) + (*b* − 1). If *n* is above 31, the selection is impossible. Otherwise
+  the piece is the one *n* places after `e1m1`.
+
+There is no check for numbers that are too small. They count backward in the list. A place before the first piece, or music that the game
+file lacks, is a fatal error.
+The new music repeats. If it is already playing, it just goes on.
+
+### 9.6 Changing the level
+
+In Doom 1 the first key is the episode and the second the map. The cheat does nothing, without a message, unless the episode is 1 to 4 (4
+only from Ultimate Doom on) and the map is 1 to 9. In Doom II both keys are the map number, which
+must be 1 to 40.
+
+A new game with the current skill becomes the pending change, as in §4.3. The player starts with nothing, and options such as `-fast` end.
+A map that the game file doesn't have is a fatal error.
+
+## 10. Multiplayer
+
+### 10.1 What is different in a network game
+
+| Rule | Network game | Otherwise |
+|---|---|---|
+| a dead player comes back | at a start, the level goes on (§5.1) | the level starts again |
+| open menu | the level goes on | the level stands still, except during a recording |
+| cheats | off | on |
+| things that the map marks as multiplayer only | are created | are left out |
+| weapons lying in the map | stay after being picked up, except in deathmatch mode 2 (chapter 07) | disappear |
+| intermission | table of all players | one player's numbers |
+
+A recording counts as a network game if its header has player 1 (the second player) in the game, or with the option `-solo-net` (chapter
+12). Then all of this applies to it.
+
+### 10.2 Computers in step
+
+Every computer runs the whole game. Only commands are exchanged. A tic runs only when the commands of all players in the game for this tic
+are there, and every computer
+uses the same ones. All start with the same skill, episode, map, deathmatch mode, time limit, the options for monsters, the same commands
+per tic and the same game files. Each has its own local
+player; the players are numbered from 0 without gaps.
+
+A computer makes its commands ahead, but never more than 9 wait for their tic. If commands of others are missing for 5 time steps or
+longer, the menu
+still reacts and the picture is drawn, but no tic runs.
+
+How the computers exchange commands is free, as long as these rules hold. §10.6 describes the format of the original.
+
+### 10.3 One command for several tics
+
+With `-dup` *n*, each command is used for *n* tics in a row. From the second of them on, its chat letter is 0, and if it has the bit 128,
+its buttons are 0. So a pause or
+save happens once.
+
+### 10.4 Check value
+
+In a network game that isn't a recording, after a player's command was taken, and only in the first tic of each command:
+
+1. If the game clock is above 128, the check value in the command must be the one stored here for this player. Otherwise the program ends
+   with "consistency failure (*x* should be *y*)",
+   first the command's value, then the stored one.
+2. A new value is stored: the lowest 8 bits of the body's x, or the position in the **display** random sequence if the player has no body.
+
+128 values per player are kept, one for each command number with the same remainder by 128. A command carries the value stored in its own
+place when it is made. So it is compared with the state one round earlier.
+
+### 10.5 Leaving
+
+When a player leaves, the player is no longer in the game from the next tic on. The body stays in the level. The local player gets the
+message "Player *n* left the game", counted from 1. A recording that is
+being made ends (chapter 12). Leaving isn't checked while a recording plays.
+
+### 10.6 Packets of the original
+
+Only needed to play with computers that run the original. It differs from §10.2 and §10.4 in some numbers: 12 commands are kept instead of
+128, the check value has 16 bits, and at most 5 commands wait.
+
+All numbers are stored lowest byte first. A packet has 8 bytes plus 8 per command, and any other length is dropped.
+
+| Byte | Size | Content |
+|---|---|---|
+| 0 | 4 | lowest 28 bits: checksum. Added to it: `0x80000000` the sender leaves, `0x40000000` please send again, `0x20000000` setup, `0x10000000` end the game for all |
+| 4 | 1 | from which command number on to send again (lowest 8 bits) |
+| 5 | 1 | number of the first command in this packet (lowest 8 bits) |
+| 6 | 1 | player number. 128 is added for a computer that only watches |
+| 7 | 1 | number of commands |
+| 8 | 8 each | forward (1 byte), sideways (1), turn (2), check value (2), chat letter (1), buttons (1) |
+
+**Checksum.** The bytes from 4 on are read as 32-bit numbers. The checksum is `0x1234567` plus the sum of each number times its place,
+counted from 1, and of this the lowest 28 bits. The Unix version always uses 0. A packet with a wrong checksum is dropped.
+
+**Full numbers.** A received 8-bit number belongs to the full command number near the one that the receiver makes next. Take the
+receiver's number with its lowest 8 bits replaced by
+the received ones. If the received bits are more than 64 above the receiver's own, subtract 256. If they are more than 64 below, add 256.
+
+**Setup.** Player 0 sends a setup packet without commands to all until every other computer has answered with any packet. The others wait
+for it. Escape cancels. Byte 4 holds the skill, plus 16 for `-respawn`, 32 for
+`-nomonsters` and 64 times the deathmatch mode. Byte 5 holds 64 times the episode plus the map. Byte 6 holds the version, 109 for version
+1.9; a different version is a fatal error. Fast monsters are **not** sent, so every player must give the
+option.
+
+**Commands.** Each packet holds all commands from the first one that the receiver may still lack. With `-extratic` the last one sent
+before is repeated as a precaution. For a received packet:
+
+- A packet whose last command is already known is dropped.
+- If commands between the known ones and the packet are missing, it is dropped, and the following packets to that computer ask for all
+  from the first missing one.
+- Otherwise the new commands are added.
+- A request to send again is obeyed, and then further requests are ignored for the next 10 packets from that computer.
+
+**Pace.** All computers except the one with the lowest player number in the game adapt. If one isn't ahead of that computer, it makes its
+next command one step earlier. If it was too far ahead four times in a row, it leaves one step out.
+
+**Leaving.** The leaving packet is sent four times to everybody, with 1/70 second between.
+
+## 11. Checks
+
+Anyone can check these in a running game or by looking at the commands.
+
+- Without input, a command contains only zeros, apart from the check value, and 35 tics run per second.
+- Holding the right arrow gives a turn of −320 in the first 5 commands, and −640 from the sixth on, or −1280 with run.
+- Run and forward give 50. Sideways gives 24 walking and 40 running. Run, strafe, turn right and step right together give 50.
+- Key 3 gives buttons 20. The pause key gives 129 in exactly one command. Saving in slot 3 gives 142, and the file is written at the start
+  of the next tic.
+- Title loop in Ultimate Doom: the title picture stays for 171 tics, the credits for 201. In Doom II the title picture stays for 386 tics.
+- The first draw after the start of a new game is not the first but the second value in `random.json`: 8. Level setup uses up the first
+  draws, so check it with a map without things.
+- After death in a single-player game the level starts again, but monsters behave differently than the first time, because the random
+  sequence goes on.
+- With `-fast -skill 3`, demons walk twice as fast as without.
+- E1M9 leads to E1M4, E2M9 to E2M6, E3M9 to E3M7, E4M9 to E4M3. The secret exit of MAP15 leads to MAP31, that of MAP31 to MAP32, and MAP32
+  leads to MAP16.
+- In Doom II the sky of MAP01 is still there on MAP12 if you walked there. After `idclev12` it is the second one.
+- `iddqd` works, `iiddqd` doesn't. On nightmare only `idclev` works.

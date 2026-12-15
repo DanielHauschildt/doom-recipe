@@ -16,7 +16,7 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 |---|---|
 | `spec/00-conventions.md` | **Start here.** Notation, integer semantics, chapter map |
 | `spec/01`–`12` | The engine, subsystem by subsystem: loop, math, WAD, objects, collision, monsters, weapons, sectors, renderer, UI, sound, demos/saves |
-| `spec/13-conformance.md` | Which original behavior to target, decisions, acceptance tests, **build order**, notes per target language |
+| `spec/13-conformance.md` | Which original behavior to target, decisions, acceptance tests, **build order** |
 | `spec/14-state-hash.md` | Per-tic state hash and the command-line interface every build must offer |
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |

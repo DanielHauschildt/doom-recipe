@@ -1,4 +1,4 @@
-# 17 — Override: NECROMANCER (the dead rise and fight for you)
+# 17 — Override: Necromancer (the dead rise and fight for you)
 
 This chapter changes the game. Where it differs from chapters 01–16, **this chapter wins**;
 everything it does not mention stays as specified there. It always applies (no option).
@@ -8,98 +8,73 @@ players.
 
 ## 17.1 The thrall flag
 
-`MF_THRALL = 0x10000000`, a new bit in `mobj.flags` (hashed like every other flag). "X is a
-thrall" means `X.flags & MF_THRALL != 0`. A thrall keeps the bit when it dies. An arch-vile that
-raises a corpse sets `flags := info.flags` (chapter 06), so that monster is hostile again.
+There is one more flag, *thrall*, with the value `0x10000000`. It is part of an object's flags, so the state check reads it like any other.
+An object with it is a thrall, alive or dead: a thrall keeps the flag when it dies. An arch-vile that raises a corpse resets the
+flags to those of the type (chapter 06), so that monster is hostile again.
 
 ## 17.2 Rising
 
-`P_KillMobj` (chapter 07) sets `target.movecount := 0` as its first action, for every target.
+When an object dies (chapter 07), its step count is first set to 0. This applies to every object that dies.
 
-In `P_MobjThinker` (chapter 04), the branch for `tics == -1` starts with this, before the
-nightmare respawn test:
+The following applies to a corpse in a state of endless duration, if it isn't a thrall, its type has a raise state, and its
+height isn't 0. It happens in the corpse's turn, after its movement, at the point where the nightmare rule for
+monsters that come back to life would be checked (chapter 04). For such a corpse that rule is never reached. For all other objects it
+applies as before.
 
-```
-if (mo.flags & MF_CORPSE) and not (mo.flags & MF_THRALL)
-   and mo.info.raisestate != S_NULL and mo.height != 0:
-    mo.movecount += 1
-    if mo.movecount < 175: return
-    if leveltime & 15: return
-    mo.height <<= 2
-    ok := P_CheckPosition(mo, mo.x, mo.y)
-    mo.height >>= 2
-    if not ok: return                                  // tried again later
-    S_StartSound(mo, sfx_slop)
-    P_SetMobjState(mo, mo.info.raisestate)
-    mo.height <<= 2
-    mo.flags := (mo.info.flags & ~MF_COUNTKILL) | MF_THRALL
-    mo.health := mo.info.spawnhealth
-    mo.target := NULL
-    mo.threshold := 0
-    mo.movecount := 0
-    return
-```
+1. The step count goes up by 1. If it is now less than 175, that is all for this tic.
+2. If the level clock (not yet raised in this tic) isn't divisible by 16, that is all.
+3. Check whether it fits: multiply its height by 4, check its position at the place where it lies (chapter 05), and divide the
+   height by 4 again, rounding down. If the check fails, that is all. It tries again at the next opportunity, and the step count keeps
+   growing. As with the arch-vile, only the position check counts, not the gap between floor and ceiling.
+4. It plays `slop` and enters its type's raise state.
+5. Its height is multiplied by 4. Its flags become those of its type without *counts as kill* and with *thrall*. Its
+   health becomes that of its type. It has no target, its loyalty is 0 and its step count is 0. Everything else stays as it was.
 
-When the first condition is false, the chapter 04 branch runs as before. When it is true, the
-nightmare respawn code is never reached for that corpse.
+Its turn ends there.
 
 ## 17.3 Whom a thrall hunts
 
-`P_LookForPlayers(actor, allaround)` (chapter 06) starts with:
+Whenever a thrall looks for a player (chapter 06 §2.1), ahead or all around, it does this instead:
 
-```
-if actor is a thrall:
-    best := NULL; bestdist := 1024*FRACUNIT
-    for each thinker th in list order with function P_MobjThinker:
-        if th == actor or th.health <= 0: continue
-        if not (th.flags & MF_SHOOTABLE) or not (th.flags & MF_COUNTKILL): continue
-        if th is a thrall: continue
-        dist := P_AproxDistance(th.x - actor.x, th.y - actor.y)
-        if dist >= bestdist: continue
-        if not P_CheckSight(actor, th): continue
-        best := th; bestdist := dist
-    if best == NULL: return false
-    actor.target := best
-    return true                                        // lastlook is not touched
-```
+It examines all objects in order of creation. An object is a candidate if it is not the thrall itself, has health above 0, has
+the flags *shootable* and *counts as kill*, isn't a thrall, is **less than** 1024 units away and less far than the best
+candidate so far, and can be seen by the thrall. Sight is checked last. Each such object becomes the new best candidate, so of
+two equally distant ones the first stays. The direction the thrall faces doesn't matter.
 
-`A_Look`: a thrall ignores the sector's sound target (act as if `soundtarget` were NULL), so it
-goes straight to `P_LookForPlayers`. Ordinary monsters still look only for players; they turn on
-a thrall when it hurts them, by the normal rules.
+If there is a best candidate, it becomes the target and the search succeeds. Otherwise the search fails and the target stays as it was.
+The thrall's next player never changes, and no draws are made.
+
+When idle (chapter 06 §2), a thrall ignores the sound target of its sector, also as a target to keep, and goes straight to this search.
+Ordinary monsters still look only for players. They turn on a thrall when it hurts them, by the normal rules.
 
 ## 17.4 Damage
 
-In `P_DamageMobj` (chapter 07), right after the `target.health <= 0` test:
-
-```
-if source != NULL and source is a thrall and (target.player != NULL or target is a thrall): return
-```
-
-In the retaliation step at its end (`target.target := source` …), add the condition
-`not (target is a thrall and (source.player != NULL or source is a thrall))`. Pain chance and
-pain state are unchanged. Players can hurt and kill thralls.
-
-In `PIT_CheckThing` (chapter 05), the same-species missile rule applies only if the shooter
-(`tmthing.target`) and `thing` are both thralls or both not thralls. Otherwise the missile goes on
-to the normal damage code.
+- **No harm to friends.** If the attacker to blame is a thrall, and the victim is a player's body or a thrall, the damage rule
+  of chapter 07 ends right after its check that the victim still has health. Nothing happens to the victim: no push, no pain, no draw. The
+  roll for the amount of damage was made before and stays.
+- **No revenge on friends.** A thrall that is hurt by a player or by a thrall doesn't take the attacker as its target. It keeps its target,
+  loyalty and state in that step. Pain chance, pain state and everything else are unchanged. Players can hurt and kill thralls.
+- **Missiles and kinship.** The rule that a missile doesn't hurt its shooter's own kind (chapter 05) applies
+  only if the shooter and the object hit are both thralls or both not thralls. Otherwise the missile goes on as if they were
+  of different kinds.
 
 ## 17.5 Death and other special cases
 
-- `P_KillMobj`: a thrall drops no item (return before the drop step). Without `MF_COUNTKILL` it
-  does not count as a kill.
-- A dead thrall does not rise again (17.2 excludes it).
-- `A_BossDeath`: return at once if the dying `mo` is a thrall. In the scan for other living bosses
-  of the same type, skip thralls.
-- `A_PainShootSkull`: if `actor` is a thrall, set `MF_THRALL` on the new skull after the
-  `P_TryMove` test has succeeded and before its `target` is set.
+- A dying thrall drops no item, so the draw for creating one doesn't happen either. It doesn't count as a kill, because it lacks
+  that flag.
+- A dead thrall does not rise again (§17.2 excludes it).
+- Last boss of a level (chapter 06 §7.1): nothing happens if the dying monster is a thrall. When an ordinary one dies, living
+  thralls of the same type don't count as bosses that are left. The rule for Commander Keen is unchanged.
+- A lost soul spat by a pain elemental that is a thrall becomes a thrall too, also when the pain elemental spits while dying. It gets
+  the flag after it was found to fit, before it receives its target and charges (chapter 06 §6.8, between steps 3 and 4).
 
 ## 17.6 Look
 
-A thrall, alive or dead, is drawn at full brightness, as if its frame had `FF_FULLBRIGHT`
-(chapter 09, sprite projection). Fuzz and a fixed colormap still come first.
+A thrall, alive or dead, is drawn at full brightness, as if its picture were marked as fully bright
+(chapter 09). The shadow effect and the fixed light tables (invulnerability, light visor) still take precedence.
 
 ## 17.7 Verification
 
-- Kill a zombieman: at the earliest 175 tics after its death frame ends it stands up, its kill
+- Kill a zombieman: at the earliest 175 tics after its death animation ends it stands up, its kill
   stays counted once, and it walks towards the nearest visible monster.
 - A thrall's shots pass no damage to the player; shooting it makes it flinch but not turn on you.

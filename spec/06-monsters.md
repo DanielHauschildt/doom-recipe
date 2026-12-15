@@ -198,7 +198,7 @@ An awake monster does the following each time it enters a chase state. Each "don
 7. **Shooting.** If its type has a missile state, and either the step count is 0 or the skill is
    nightmare or fast monsters are on, and it decides to shoot (§3.2): enter the missile state, then set
    just attacked, done.
-8. **Changing player.** In a multiplayer game, if loyalty is 0 and it can't see its target: look
+8. **Changing player.** In a network game, if loyalty is 0 and it can't see its target: look
    for a player all around. If one is found, done.
 9. **Walking.** Lower the step count by 1. If it is now below 0, choose a new direction without taking a
    step first. Otherwise take a step, and choose a new direction if the step fails.

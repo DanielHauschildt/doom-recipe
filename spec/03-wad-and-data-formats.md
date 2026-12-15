@@ -1,843 +1,508 @@
-# 03 — WAD files, map data, level setup, graphics data formats
+# 03 — Game files, maps, textures, sprites, colors
 
-Sources: `w_wad.c/h`, `doomdata.h`, `p_setup.c`, `p_mobj.c` (`P_SpawnMapThing`,
-`P_SpawnPlayer`), `g_game.c` (`G_DeathMatchSpawnPlayer`, `G_CheckSpot`), `r_data.c`,
-`r_things.c` (`R_InitSprites`), `r_draw.c` (`R_InitTranslationTables`), `r_defs.h`,
-`z_zone.c`.
+This chapter describes what is in a game file and how a level comes out of it. Numbers in files have their lowest byte
+first. "Signed" and "unsigned" in the tables say how to read them. Offsets count bytes from 0.
 
-All multi-byte values in WAD data are **little-endian** (chapter 02 §8). "int16" means
-signed two's-complement 16-bit, "uint16" unsigned, "int32" signed 32-bit. Record counts
-are always `lumpLength / recordSize` with integer division (trailing bytes ignored).
+When a lump consists of records of equal size, the number of records is its length divided by the record size, rounded
+down. Bytes left over at the end are ignored. Unless this chapter says otherwise, numbers that point to something that
+doesn't exist are not checked. What happens then is undefined.
 
-## 1. WAD container (`w_wad.c`)
+## 1. Game files
 
-### 1.1 Header (`wadinfo_t`, 12 bytes, at file offset 0)
+A game file (WAD) is a collection of named pieces of data, the **lumps**. An IWAD is a complete game. A PWAD adds to it
+or replaces parts of it.
 
-| Offset | Size | Type | Field |
+### 1.1 Layout
+
+| Offset | Size | Type | Header |
 |---|---|---|---|
-| 0 | 4 | char[4] | `identification`: `"IWAD"` or `"PWAD"` |
-| 4 | 4 | int32 | `numlumps` |
-| 8 | 4 | int32 | `infotableofs` — file offset of the directory |
+| 0 | 4 | text | `IWAD` or `PWAD`. Anything else is a fatal error |
+| 4 | 4 | signed | number of lumps |
+| 8 | 4 | signed | offset of the directory in the file |
 
-Any other identification → fatal error `"Wad file %s doesn't have IWAD or PWAD id"`.
-IWAD and PWAD are handled **identically** by the WAD layer (the distinction only matters
-to `D_DoomMain`, chapter 01, which sets `modifiedgame` when `-file` is used).
+The directory has one entry of 16 bytes for each lump:
 
-### 1.2 Directory entry (`filelump_t`, 16 bytes, `numlumps` entries at `infotableofs`)
-
-| Offset | Size | Type | Field |
+| Offset | Size | Type | Directory entry |
 |---|---|---|---|
-| 0 | 4 | int32 | `filepos` — file offset of lump data |
-| 4 | 4 | int32 | `size` — bytes |
-| 8 | 8 | char[8] | `name`, NUL-padded; **not** NUL-terminated when 8 chars long |
+| 0 | 4 | signed | offset of the data in the file |
+| 4 | 4 | signed | length of the data in bytes |
+| 8 | 8 | text | name, filled up with zero bytes. A name of 8 letters has no zero byte |
 
-### W_AddFile / W_InitMultipleFiles
+The two kinds of file are read in the same way, with one difference: a PWAD with more than 4046 lumps is a fatal error.
+If the file ends before the data of a lump does, using that lump is a fatal error.
 
-- Files are added in command-line order: the IWAD first, then each `-file` argument.
-  All lumps go into one global array `lumpinfo[0..numlumps-1]` in file order, directory
-  order within a file. Lump numbers are indices into this array.
-- A file whose name does **not** end in `"wad"` (last 3 characters, case-insensitive) is
-  added as a **single lump** whose data is the whole file and whose name is the
-  upper-cased base file name without directory and extension (error if longer than 8
-  characters).
-- A file name starting with `~` is a development "reload" hack (`W_Reload`, re-reads the
-  directory at each level start). Not needed for a reimplementation.
-- Each stored name is copied with `strncpy(name, entry.name, 8)`: **every byte after the
-  first NUL is forced to 0**; the case of the stored name is **not** changed.
-- No files found → fatal `"W_InitFiles: no files found"`.
+### 1.2 Several files
 
-### W_CheckNumForName / W_GetNumForName
+The IWAD comes first, then the files named after `-file`, in that order. All lumps together form **one list**: file
+after file, and within a file in the order of its directory. A lump's **number** is its place in this list, starting at
+0.
 
-```
-int W_CheckNumForName(name):
-    key[0..8] := 0
-    copy up to 8 chars of name into key, stopping at NUL (strncpy; rest zero)
-    key[8] := 0
-    uppercase key (toupper on each char until the first NUL)
-    for i from numlumps-1 down to 0:              // scan BACKWARDS
-        if lumpinfo[i].name[0..7] == key[0..7]:    // 8-byte exact comparison
-            return i
-    return -1
+- A file whose name doesn't end in the three letters `wad` (capitals or not) is a single lump: its data is the whole
+  file. Its name is the file name without folders, up to the first dot, in capitals, and cut off after 8 letters.
+- A file that can't be opened is left out, with a message.
+- A `~` before a file name marks a file that the author is still working on. It is read again at each level start. Only
+  one such file is allowed, and it must be the last.
 
-W_GetNumForName(name): i := W_CheckNumForName(name); if i == -1: fatal "W_GetNumForName: %s not found!"
+### 1.3 Finding a lump
+
+**By name.** Capitals and small letters count as the same. At most 8 letters are compared, and a zero byte ends a name.
+If several lumps have the name, the **last one in the list** wins. So a PWAD replaces lumps of the IWAD. Whether a
+missing lump is a fatal error depends on the rule that needs it; where nothing else is said, it is.
+
+**By place.** Floor pictures and sprites are the lumps between two marker lumps. Each marker is found by name, so the
+last one with that name counts:
+
+```text
+flats:    after F_START, before F_END
+sprites:  after S_START, before S_END
 ```
 
-Rules that follow:
+Everything in between counts, also empty lumps that are markers for a part of the range. An original mistake that must
+be kept: if a PWAD brings its own pair of markers, the range lies only in the PWAD, and the lumps in the IWAD are no
+longer part of it.
 
-- **Last loaded wins**: a PWAD lump replaces an IWAD lump of the same name; within a file
-  the later directory entry wins.
-- The **query** is upper-cased; the **stored** names are compared byte-exactly. A
-  directory entry containing lower-case letters can never be found by name (it is still
-  reachable by number — see map lumps, flats and sprites below).
-- Names longer than 8 characters are truncated to 8.
+### 1.4 Other lumps
 
-### W_LumpLength / W_ReadLump / W_CacheLumpNum / W_CacheLumpName
+| Lump | Contents |
+|---|---|
+| `ENDOOM` | text screen shown on exit: 4000 bytes, 80 × 25 pairs of character and color |
+| `GENMIDI`, `DMXGUS` | instruments for music on sound cards (chapter 11) |
+| names starting with `DS`, `DP`, `D_` | sounds, sounds for the PC speaker, music (chapter 11) |
+| `DEMO1` to `DEMO4` | recordings (chapter 12) |
+| `DEHACKED` | changes to the game's tables (chapter 15) |
 
-`W_LumpLength(n)` = directory `size` (error if `n >= numlumps`). Reading copies `size`
-bytes from `filepos`; a short read is fatal. Caching is a memory optimisation with no
-observable effect. Lump data are read-only to the engine except where noted (`BLOCKMAP`
-is byte-swapped in place on big-endian hosts; `THINGS` records are byte-swapped in place
-— neither matters on little-endian hosts nor for a reimplementation).
+Pictures for the status bar, menus, intermission and finale are in chapter 10.
 
-### Marker ranges
+## 2. Maps
 
-Several resources are located by **lump-number ranges** between marker lumps, each found
-with `W_GetNumForName` (therefore the **last** marker of that name in the whole lump
-list):
+A map is a lump with the map's name, followed by ten lumps. In Doom II the name is `MAP01` to `MAP32`, with a zero
+before a single digit. In the other games it is `E`, the episode digit, `M` and the map digit, such as `E1M1`. Only this
+first lump is found by name. The ten others are taken **by their place after it**; their own names are never checked.
 
-| Range | First | Last | Used for |
+| Place after the name | Contents | Usual lump name, in capitals | Record size |
 |---|---|---|---|
-| Flats | `F_START` + 1 | `F_END` − 1 | `firstflat`, `lastflat`, `numflats = last − first + 1` |
-| Sprites | `S_START` + 1 | `S_END` − 1 | `firstspritelump`, `lastspritelump`, `numspritelumps` |
+| 1 | things (§2.1) | things | 10 |
+| 2 | lines (§2.2) | linedefs | 14 |
+| 3 | sides (§2.3) | sidedefs | 30 |
+| 4 | points (§2.4) | vertexes | 4 |
+| 5 | wall pieces (§2.5) | segs | 12 |
+| 6 | subsectors (§2.6) | ssectors | 4 |
+| 7 | splits (§2.7) | nodes | 28 |
+| 8 | sectors (§2.8) | sectors | 26 |
+| 9 | sight table (§2.9) | reject | – |
+| 10 | blockmap (§2.10) | blockmap | – |
 
-Everything between the markers counts, including nested zero-length marker lumps
-(`F1_START`, `F1_END`, `F2_START`, … in the IWADs); they simply occupy flat numbers.
-**Quirk:** a PWAD that contains its own `F_START`/`F_END` (or `S_START`/`S_END`) moves the
-whole range to the PWAD, so IWAD flats/sprites fall outside it (vanilla needs merged
-WADs). `P_START`/`P_END` are not used by the engine; patches are found by name only.
+Records are numbered from 0 in the order of the lump. All numbers in maps are signed 16-bit numbers, except where a
+table says otherwise. Positions, heights and offsets are in whole units and are stored as fixed-point numbers.
 
-## 2. Map lumps (`doomdata.h`, `p_setup.c`)
+### 2.1 Things
 
-A map is a label lump (`ExMy` or `MAPxx`) followed **by position** by ten lumps. The
-engine never checks their names; it uses `labelLump + offset`:
-
-| Offset | Constant | Lump |
-|---|---|---|
-| 0 | `ML_LABEL` | label |
-| 1 | `ML_THINGS` | THINGS |
-| 2 | `ML_LINEDEFS` | LINEDEFS |
-| 3 | `ML_SIDEDEFS` | SIDEDEFS |
-| 4 | `ML_VERTEXES` | VERTEXES |
-| 5 | `ML_SEGS` | SEGS |
-| 6 | `ML_SSECTORS` | SSECTORS |
-| 7 | `ML_NODES` | NODES |
-| 8 | `ML_SECTORS` | SECTORS |
-| 9 | `ML_REJECT` | REJECT |
-| 10 | `ML_BLOCKMAP` | BLOCKMAP |
-
-Label name (`P_SetupLevel`): if `gamemode == commercial`: `"map0%d"` for map < 10 else
-`"map%d"` (lower case; the lookup upper-cases it) → `MAP01`…`MAP32`. Otherwise
-`"E" + ('0'+episode) + "M" + ('0'+map)` (single characters). The label is found with
-`W_GetNumForName` (last one wins, so PWAD maps replace IWAD maps).
-
-### 2.1 THINGS — `mapthing_t`, 10 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `x` (map units) |
-| 2 | int16 | `y` |
-| 4 | int16 | `angle` (degrees) |
-| 6 | int16 | `type` (editor number, `doomednum`) |
-| 8 | int16 | `options` (flags) |
-
-`options` bits: `1` `MTF_EASY` (skills baby & easy), `2` `MTF_NORMAL` (medium), `4`
-`MTF_HARD` (hard & nightmare), `8` `MTF_AMBUSH` (deaf), `16` not-in-single-player
-(spawned only when `netgame`). Other bits are ignored.
-
-### 2.2 LINEDEFS — `maplinedef_t`, 14 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `v1` (vertex index) |
-| 2 | int16 | `v2` |
-| 4 | int16 | `flags` |
-| 6 | int16 | `special` |
-| 8 | int16 | `tag` |
-| 10 | int16 | `sidenum[0]` (front sidedef) |
-| 12 | int16 | `sidenum[1]` (back sidedef, −1 = none) |
-
-Line flag bits (`ML_*`): `1` BLOCKING, `2` BLOCKMONSTERS, `4` TWOSIDED, `8`
-DONTPEGTOP, `16` DONTPEGBOTTOM, `32` SECRET (automap: draw as one-sided), `64`
-SOUNDBLOCK, `128` DONTDRAW (automap), `256` MAPPED (set at run time when seen).
-
-### 2.3 SIDEDEFS — `mapsidedef_t`, 30 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `textureoffset` |
-| 2 | int16 | `rowoffset` |
-| 4 | char[8] | `toptexture` |
-| 12 | char[8] | `bottomtexture` |
-| 20 | char[8] | `midtexture` |
-| 28 | int16 | `sector` |
-
-### 2.4 VERTEXES — `mapvertex_t`, 4 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `x` |
-| 2 | int16 | `y` |
-
-### 2.5 SEGS — `mapseg_t`, 12 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `v1` |
-| 2 | int16 | `v2` |
-| 4 | int16 | `angle` (BAM, upper 16 bits) |
-| 6 | int16 | `linedef` |
-| 8 | int16 | `side` (0 = front, 1 = back) |
-| 10 | int16 | `offset` (map units along the linedef to seg start) |
-
-### 2.6 SSECTORS — `mapsubsector_t`, 4 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `numsegs` |
-| 2 | int16 | `firstseg` |
-
-### 2.7 NODES — `mapnode_t`, 28 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `x` partition start |
-| 2 | int16 | `y` |
-| 4 | int16 | `dx` partition direction |
-| 6 | int16 | `dy` |
-| 8 | int16[4] | `bbox[0]`: right/front child box, order TOP, BOTTOM, LEFT, RIGHT |
-| 16 | int16[4] | `bbox[1]`: left/back child box, same order |
-| 24 | uint16 | `children[0]` (right / front side, `R_PointOnSide == 0`) |
-| 26 | uint16 | `children[1]` (left / back side) |
-
-A child with bit 15 set (`NF_SUBSECTOR = 0x8000`) is subsector `child & 0x7FFF`;
-otherwise it is a node index. The root is node `numnodes − 1`. If `numnodes == 0` the map
-is a single subsector (`R_PointInSubsector` returns subsector 0).
-
-### 2.8 SECTORS — `mapsector_t`, 26 bytes
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `floorheight` |
-| 2 | int16 | `ceilingheight` |
-| 4 | char[8] | `floorpic` (flat name) |
-| 12 | char[8] | `ceilingpic` |
-| 20 | int16 | `lightlevel` |
-| 22 | int16 | `special` |
-| 24 | int16 | `tag` |
-
-### 2.9 REJECT
-
-A bit array, `numsectors × numsectors` bits, row-major, LSB first:
-
-```
-pnum    := s1 * numsectors + s2           // s1 = looker's sector, s2 = target's sector
-bytenum := pnum >> 3
-bit     := 1 << (pnum & 7)
-rejected := (reject[bytenum] & bit) != 0  // 1 = no line of sight possible
-```
-
-The lump is used raw (cached, `PU_LEVEL`); its length is **not** checked. IWAD maps
-have full-size tables. For a too-short lump the original reads past its end (undefined
-memory); a reimplementation should treat missing bytes as 0 and document the divergence.
-Use in `P_CheckSight`: chapter 05.
-
-### 2.10 BLOCKMAP
-
-All entries are 16-bit words, read **as int16** (`short*`):
-
-| Word index | Field |
+| Offset | Field |
 |---|---|
-| 0 | `bmaporgx` (map units; engine stores `<< FRACBITS`) |
-| 1 | `bmaporgy` |
-| 2 | `bmapwidth` (columns) |
-| 3 | `bmapheight` (rows) |
-| 4 … 4 + w·h − 1 | per-block offset, **in words from the start of the lump** (`blockmaplump`), block index `y*bmapwidth + x` |
-| … | block lists: each is `0`, then linedef numbers, then `−1` (`0xFFFF`) |
+| 0 | x |
+| 2 | y |
+| 4 | angle in degrees |
+| 6 | thing number, as in `things.json` |
+| 8 | options |
 
-`blockmap` = `blockmaplump + 4` (the offset table). Block size `MAPBLOCKUNITS = 128`
-map units; `MAPBLOCKSHIFT = FRACBITS + 7 = 23`; block of a fixed_t coordinate is
-`(coord − bmaporg) >> MAPBLOCKSHIFT`.
-
-**Quirks to preserve** (`P_BlockLinesIterator`, chapter 05):
-
-- Iteration starts **at** the list offset, so the leading `0` word is treated as
-  linedef 0: linedef 0 is visited in every block whose list begins with the customary
-  `0` (it is usually skipped as already-checked by `validcount` after the first visit).
-- Offsets and line numbers are **signed** int16: offsets ≥ 32768 words or linedef
-  numbers ≥ 32768 break (not the case in the IWADs).
-- The engine never builds a blockmap; the lump is required.
-
-`P_LoadBlockMap` also allocates `blocklinks[bmapwidth*bmapheight]` (thing chains), all
-NULL.
-
-## 3. Runtime structures and derived fields (`r_defs.h`)
-
-Load functions convert as follows (all `int16` sign-extended first; `<<FRACBITS` means
-multiply by 65536 with wrap):
-
-### P_LoadVertexes
-`vertex.x = x << 16`, `vertex.y = y << 16`.
-
-### P_LoadSectors
-| Runtime field | Source |
+| Option | Meaning |
 |---|---|
-| `floorheight`, `ceilingheight` | `<< 16` |
-| `floorpic`, `ceilingpic` | `R_FlatNumForName(name)` (int16 storage) |
-| `lightlevel`, `special`, `tag` | copied (int16) |
-| `thinglist` | NULL |
-| all other fields (`soundtraversed`, `soundtarget`, `validcount`, `specialdata`, `linecount`, `blockbox`, `soundorg`) | 0 / NULL (record zeroed) until `P_GroupLines` |
+| 1 | appears on skill 1 and 2 |
+| 2 | appears on skill 3 |
+| 4 | appears on skill 4 and 5 |
+| 8 | ambush: the object gets the flag ambush |
+| 16 | appears only in a network game |
 
-### P_LoadSideDefs
-| Runtime field | Source |
+Several options add up. Other bits have no meaning. Chapter 04 says which things appear and how they are placed.
+
+### 2.2 Lines
+
+| Offset | Field |
 |---|---|
-| `textureoffset`, `rowoffset` | `<< 16` |
-| `toptexture`, `bottomtexture`, `midtexture` | `R_TextureNumForName(name)` (§5.4; `-` → 0; unknown → fatal) |
-| `sector` | `&sectors[sector]` (no range check) |
-
-### P_LoadLineDefs
-```
-flags, special, tag := copied
-v1 := &vertexes[v1]; v2 := &vertexes[v2]
-dx := v2.x - v1.x;  dy := v2.y - v1.y
-slopetype := dx == 0 ? ST_VERTICAL
-           : dy == 0 ? ST_HORIZONTAL
-           : FixedDiv(dy, dx) > 0 ? ST_POSITIVE : ST_NEGATIVE
-bbox[BOXLEFT]/[BOXRIGHT]   := min/max of v1.x, v2.x   (if v1.x < v2.x then left=v1.x else left=v2.x)
-bbox[BOXBOTTOM]/[BOXTOP]   := min/max of v1.y, v2.y
-sidenum[0], sidenum[1]     := copied (int16; -1 = none)
-frontsector := sidenum[0] != -1 ? sides[sidenum[0]].sector : NULL
-backsector  := sidenum[1] != -1 ? sides[sidenum[1]].sector : NULL
-validcount := 0; specialdata := NULL
-```
-`slopetype` enum: `ST_HORIZONTAL = 0`, `ST_VERTICAL = 1`, `ST_POSITIVE = 2`,
-`ST_NEGATIVE = 3`. Note: `backsector` is set from `sidenum[1]` regardless of the
-`ML_TWOSIDED` flag; the flag is what most game code tests.
-
-### P_LoadSubsectors
-`numlines = numsegs`, `firstline = firstseg`, `sector` set later by `P_GroupLines`.
-
-### P_LoadNodes
-`x, y, dx, dy << 16`; `bbox[j][k] << 16`; `children[j]` copied as uint16.
-
-### P_LoadSegs
-```
-v1, v2 := &vertexes[...]
-angle  := uint32(int16 angle) << 16       // i.e. uint16 bits in the top half
-offset := int16 offset << 16
-linedef := &lines[linedef]
-sidedef := &sides[linedef.sidenum[side]]
-frontsector := sides[linedef.sidenum[side]].sector
-backsector  := (linedef.flags & ML_TWOSIDED) ? sides[linedef.sidenum[side ^ 1]].sector : NULL
-```
-**Quirk:** a seg on a line flagged two-sided whose other `sidenum` is −1 indexes
-`sides[-1]` (undefined; does not occur in IWADs). Note that seg `backsector` *does*
-depend on `ML_TWOSIDED`, unlike line `backsector`.
-
-### P_GroupLines
-
-```
-for each subsector ss:  ss.sector := segs[ss.firstline].sidedef.sector
-
-total := 0
-for each line li (index order):
-    total++; li.frontsector.linecount++
-    if li.backsector != NULL and li.backsector != li.frontsector:
-        li.backsector.linecount++; total++
-
-for each sector s (index order):
-    M_ClearBox(bbox)
-    s.lines := next free slot of a shared buffer
-    for each line li (index order):
-        if li.frontsector == s or li.backsector == s:
-            append li to s.lines
-            M_AddToBox(bbox, li.v1.x, li.v1.y)
-            M_AddToBox(bbox, li.v2.x, li.v2.y)
-    (fatal "P_GroupLines: miscounted" if count != s.linecount)
-    s.soundorg.x := (bbox[BOXRIGHT] + bbox[BOXLEFT]) / 2     // int32 add, C division (toward zero)
-    s.soundorg.y := (bbox[BOXTOP]   + bbox[BOXBOTTOM]) / 2
-    // soundorg.z is left 0
-    b := (bbox[BOXTOP]    - bmaporgy + MAXRADIUS) >> MAPBLOCKSHIFT;  s.blockbox[BOXTOP]    := min(b, bmapheight-1)
-    b := (bbox[BOXBOTTOM] - bmaporgy - MAXRADIUS) >> MAPBLOCKSHIFT;  s.blockbox[BOXBOTTOM] := max(b, 0)
-    b := (bbox[BOXRIGHT]  - bmaporgx + MAXRADIUS) >> MAPBLOCKSHIFT;  s.blockbox[BOXRIGHT]  := min(b, bmapwidth-1)
-    b := (bbox[BOXLEFT]   - bmaporgx - MAXRADIUS) >> MAPBLOCKSHIFT;  s.blockbox[BOXLEFT]   := max(b, 0)
-```
-
-`MAXRADIUS = 32*FRACUNIT`; `>>` arithmetic. `M_AddToBox` with its `else if` (chapter 02
-§7) must be used literally. The `/ 2` is a C signed division (rounds toward zero), not
-a shift. A sector with no lines keeps a cleared box: `soundorg = ((MININT+MAXINT)/2,
-...)` = (0, 0) (since MININT + MAXINT = −1 and −1/2 = 0). `s.lines` order is linedef
-index order; it is used by many sector functions (chapter 08), so it matters.
-
-## 4. P_SetupLevel (exact order)
-
-Called by `G_DoLoadLevel` with `(gameepisode, gamemap, 0, gameskill)`.
-
-1. `totalkills = totalitems = totalsecret = wminfo.maxfrags = 0`; `wminfo.partime = 180`.
-2. For all 4 players: `killcount = secretcount = itemcount = 0`.
-3. `players[consoleplayer].viewz = 1` (marker meaning "first frame"; see `G_CheckSpot`).
-4. `S_Start()` (stops sounds, picks music; chapter 11).
-5. Free all level memory (`Z_FreeTags(PU_LEVEL, PU_PURGELEVEL-1)`): all mobjs, thinkers,
-   map arrays from the previous level.
-6. `P_InitThinkers()` (empty thinker list).
-7. (`W_Reload()` development hack.)
-8. Find the map label; `leveltime = 0`.
-9. Load, in this order: **BLOCKMAP, VERTEXES, SECTORS, SIDEDEFS, LINEDEFS, SSECTORS,
-   NODES, SEGS**, then cache **REJECT**. (Sidedefs need sectors; linedefs need sides;
-   segs need lines and sides.)
-10. `P_GroupLines()`.
-11. `bodyqueslot = 0`; `deathmatch_p = deathmatchstarts` (empty list).
-12. `P_LoadThings()` (§4.1).
-13. If `deathmatch`: for `i = 0..3` with `playeringame[i]`: `players[i].mo = NULL`;
-    `G_DeathMatchSpawnPlayer(i)` (§4.3).
-14. `iquehead = iquetail = 0` (item respawn queue, chapter 07).
-15. `P_SpawnSpecials()` (chapter 08; sector specials in sector index order, then line
-    specials).
-16. `R_PrecacheLevel()` if `precache` (no effect on state; skipped during demo playback).
-
-### 4.1 P_LoadThings
-
-```
-for i in 0 .. numthings-1 (lump order):
-    mt := record i
-    if gamemode != commercial and mt.type in {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}:
-        BREAK                       // QUIRK: stops loading ALL remaining things
-    P_SpawnMapThing(mt)
-```
-
-The Doom II–only types (68 Arachnotron, 64 Arch-vile, 88 Boss Brain, 89 Boss Shooter, 69
-Hell Knight, 67 Mancubus, 71 Pain Elemental, 65 Chaingunner, 66 Revenant, 84 Wolf SS)
-were meant to be skipped, but the code uses `break`, so in Doom/Ultimate Doom the first
-such thing **ends the THINGS loop**. Preserve.
-
-### 4.2 P_SpawnMapThing
-
-```
-if mt.type == 11:                                   // deathmatch start
-    if fewer than 10 stored: append copy to deathmatchstarts
-    return
-if mt.type <= 4:                                    // player start (also catches type <= 0: QUIRK, out-of-bounds; never in IWADs)
-    playerstarts[mt.type - 1] := mt
-    if not deathmatch: P_SpawnPlayer(mt)
-    return
-if not netgame and (mt.options & 16): return
-bit := (gameskill == sk_baby) ? 1 : (gameskill == sk_nightmare) ? 4 : 1 << (gameskill - 1)
-         // sk_baby=0→1, sk_easy=1→1, sk_medium=2→2, sk_hard=3→4, sk_nightmare=4→4
-if not (mt.options & bit): return
-i := first index in mobjinfo (index order) with doomednum == mt.type
-     (none → fatal "P_SpawnMapThing: Unknown type %i at (%i, %i)")
-if deathmatch and (mobjinfo[i].flags & MF_NOTDMATCH): return
-if nomonsters and (i == MT_SKULL or (mobjinfo[i].flags & MF_COUNTKILL)): return
-z := (mobjinfo[i].flags & MF_SPAWNCEILING) ? ONCEILINGZ : ONFLOORZ     // MAXINT / MININT sentinels
-mobj := P_SpawnMobj(mt.x << 16, mt.y << 16, z, i)                       // [RNG] 1 call
-mobj.spawnpoint := mt
-if mobj.tics > 0: mobj.tics := 1 + P_Random() % mobj.tics              // [RNG] 1 call
-if mobj.flags & MF_COUNTKILL: totalkills++
-if mobj.flags & MF_COUNTITEM: totalitems++
-mobj.angle := ANG45 * (mt.angle / 45)          // C division toward zero, uint32 wrap
-if mt.options & MTF_AMBUSH: mobj.flags |= MF_AMBUSH
-```
-
-Player and deathmatch starts are handled **before** the skill and multiplayer-flag
-tests, so those flags do not affect them. Only the first 10 deathmatch starts are kept.
-In single player every type-1 start spawns a player mobj (the last one becomes
-`players[0].mo`; earlier ones are "voodoo dolls", chapter 04).
-
-### P_SpawnPlayer (as used at setup)
-
-```
-if not playeringame[type-1]: return
-p := &players[type-1]
-if p.playerstate == PST_REBORN: G_PlayerReborn(type-1)
-mobj := P_SpawnMobj(x<<16, y<<16, ONFLOORZ, MT_PLAYER)                  // [RNG] 1 call
-if type > 1: mobj.flags |= (type-1) << MF_TRANSSHIFT                    // colour translation, §5.8
-mobj.angle := ANG45 * (angle/45); mobj.player := p; mobj.health := p.health
-p.mo := mobj; p.playerstate := PST_LIVE; p.refire := 0; p.message := NULL
-p.damagecount := p.bonuscount := p.extralight := p.fixedcolormap := 0
-p.viewheight := VIEWHEIGHT
-P_SetupPsprites(p)
-if deathmatch: all cards given
-if type-1 == consoleplayer: ST_Start(); HU_Start()
-```
-
-(Full semantics in chapter 04.)
-
-### 4.3 G_DeathMatchSpawnPlayer / G_CheckSpot (at level start)
-
-```
-selections := number of deathmatch starts; if < 4: fatal "Only %i deathmatch spots, 4 required"
-repeat 20 times:
-    i := P_Random() % selections                                        // [RNG]
-    if G_CheckSpot(playernum, &deathmatchstarts[i]):
-        deathmatchstarts[i].type := playernum + 1
-        P_SpawnPlayer(&deathmatchstarts[i]); return                      // [RNG] via spawn
-P_SpawnPlayer(&playerstarts[playernum])
-```
-
-At level start `players[playernum].mo == NULL`, so `G_CheckSpot` only rejects a spot
-whose x,y equals the current `mo` position of any player with a lower number (it
-dereferences `players[i].mo` for every `i < playernum`, even players not in game —
-**quirk**: requires lower-numbered players to be present). No fog is spawned in this
-path. (Respawn-time behaviour of `G_CheckSpot`: chapter 04.)
-
-### 4.4 RNG consumption during level setup (summary)
-
-In order:
-1. For each map thing in lump order that passes the filters: 1 call in `P_SpawnMobj`,
-   plus 1 call if its spawn state has `tics > 0`. Player starts (non-deathmatch): 1 call
-   per spawned player (player spawn state has `tics = -1`, no second call).
-2. Deathmatch: per player in index order, 1–20 spot picks plus 1 spawn.
-3. `P_SpawnSpecials`, sectors in index order: special 1 → 1 call
-   (`P_SpawnLightFlash`); specials 2, 3, 4 → 1 call each (`P_SpawnStrobeFlash` with
-   `inSync = 0`); specials 12, 13 (synchronised strobes), 8, 9, 10, 14, 17 → none.
-   (Line specials at setup: none consume RNG.)
-
-The RNG is **not** reset at level start (chapter 02 §9).
-
-## 5. Graphics resources (`r_data.c`, `r_things.c`, `r_draw.c`)
-
-Startup order (`R_Init` → `R_InitData`): `R_InitTextures`, `R_InitFlats`,
-`R_InitSpriteLumps`, `R_InitColormaps`; later in `R_Init`: `R_InitTranslationTables`.
-`P_Init` then calls `P_InitSwitchList`, `P_InitPicAnims` (chapter 08) and
-`R_InitSprites(sprnames)`.
-
-### 5.1 Patch format (`patch_t`) — walls, sprites, UI graphics
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `width` (columns) |
-| 2 | int16 | `height` |
-| 4 | int16 | `leftoffset` (pixels left of origin; sprites/UI only) |
-| 6 | int16 | `topoffset` (pixels above origin; sprites/UI only) |
-| 8 | int32[width] | `columnofs[x]` — byte offset **from the start of the lump** to column x |
-
-Each column is a sequence of **posts**:
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | uint8 | `topdelta` — first row of this post; `0xFF` ends the column |
-| 1 | uint8 | `length` — number of pixels |
-| 2 | uint8 | unused padding |
-| 3 | uint8[length] | palette indices |
-| 3+length | uint8 | unused padding |
-
-Next post at `post + length + 4`. `topdelta` is an absolute row (0..254); there is no
-"relative topdelta" tall-patch extension in the original. Transparent pixels are simply
-absent from posts.
-
-### 5.2 PNAMES
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int32 | `nummappatches` |
-| 4 + 8·i | char[8] | patch lump name i |
-
-`patchlookup[i] = W_CheckNumForName(name_i)` — any lump with that name (last wins), not
-restricted to a marker range; −1 if absent. A missing patch is fatal only if a texture
-references it (`"R_InitTextures: Missing patch in texture %s"`).
-
-### 5.3 TEXTURE1 / TEXTURE2
-
-Lump layout:
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int32 | `numtextures` |
-| 4 + 4·i | int32 | offset of texture i from the start of the lump |
-
-`maptexture_t` at each offset (22 bytes + 10 per patch):
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | char[8] | `name` |
-| 8 | int32 | `masked` (unused) |
-| 12 | int16 | `width` |
-| 14 | int16 | `height` |
-| 16 | int32 | `columndirectory` (obsolete, unused) |
-| 20 | int16 | `patchcount` |
-| 22 | `mappatch_t`[patchcount] | patches |
-
-`mappatch_t`, 10 bytes:
-
-| Offset | Type | Field |
-|---|---|---|
-| 0 | int16 | `originx` (texture column of the patch's left edge) |
-| 2 | int16 | `originy` (texture row of the patch's top edge) |
-| 4 | int16 | `patch` (index into PNAMES) |
-| 6 | int16 | `stepdir` (unused) |
-| 8 | int16 | `colormap` (unused) |
-
-### R_InitTextures
-
-- `TEXTURE1` is required; `TEXTURE2` optional. Texture numbers: TEXTURE1 entries
-  `0..n1-1`, then TEXTURE2 entries `n1..n1+n2-1`.
-- For each directory entry: if `offset > lumpLength` → fatal
-  `"R_InitTextures: bad texture directory"` (only the upper bound is checked).
-- Per texture: `name` (8 bytes, copied raw), `width`, `height`, `patchcount`; for each
-  patch `originx`, `originy`, `patch = patchlookup[mappatch.patch]` (lump number). The
-  patch lump's own `leftoffset/topoffset` are ignored for textures.
-- `texturewidthmask[i]`: `j := 1; while j*2 <= width: j <<= 1; mask := j - 1` (largest
-  power of two ≤ width, minus one). Column lookups use `col & mask`, so textures whose
-  width is not a power of two repeat early when tiled (e.g. width 72 → only columns
-  0..63 ever shown when wrapping).
-- `textureheight[i] = height << FRACBITS` (used for pegging; game-visible through
-  renderer only).
-- `texturetranslation[i] = i` for animation (array has `numtextures + 1` entries).
-- Then `R_GenerateLookup(i)` for every texture.
-
-### R_GenerateLookup (column directory)
-
-```
-patchcount[0..width-1] := 0
-for each patch p of the texture, in definition order:
-    x1 := p.originx; x2 := x1 + patchlump.width
-    x  := max(x1, 0); x2 := min(x2, texture.width)
-    for x in [x, x2):
-        patchcount[x]++
-        collump[x] := p.patch                     // LAST covering patch wins
-        colofs[x]  := patchlump.columnofs[x - x1] + 3   // points at the first post's pixels
-compositesize := 0
-for x in 0 .. width-1:
-    if patchcount[x] == 0:
-        print "R_GenerateLookup: column without a patch (%s)"; RETURN   // QUIRK: stops processing
-    if patchcount[x] > 1:
-        collump[x] := -1                          // composite column
-        colofs[x]  := compositesize
-        if compositesize > 0x10000 - height: fatal "R_GenerateLookup: texture %i is >64k"
-        compositesize += height
-```
-
-Quirks:
-- A column with no patch aborts the second loop: later multi-patch columns are **not**
-  marked composite and keep the last patch's column; uncovered columns keep
-  uninitialised values. (Rendering only; no IWAD texture has such gaps except where it
-  is harmless.)
-- Single-patch columns reference the patch lump directly at the first post's data.
-  Wall drawing then reads `height`-many bytes straight from there, *through* any post
-  headers and gaps, i.e. a single-patch column with holes or multiple posts shows
-  garbage; and the wall column drawer wraps rows with `& 127`, so textures taller than
-  128 repeat their first 128 rows and shorter textures read past their data when the
-  wall is taller ("tutti-frutti").
-- For masked mid-textures the renderer converts the column pointer back to posts
-  (`R_GetColumn(...) - 3`); for composite columns this misreads pixel data as post
-  headers (the "Medusa" effect).
-  All three affect rendering only, never game state.
-
-### R_GenerateComposite / R_DrawColumnInCache (on first use of a composite column)
-
-```
-block := new byte[compositesize]           // NOT cleared (uncovered pixels are undefined)
-for each patch p in definition order (later patches overwrite earlier):
-    for each x in the patch's clipped column range with collump[x] < 0:
-        post := patch column (x - x1)
-        while post.topdelta != 0xFF:
-            count := post.length; pos := p.originy + post.topdelta
-            if pos < 0: count += pos; pos := 0
-            if pos + count > texture.height: count := texture.height - pos
-            if count > 0: copy count bytes from post data (start) to block[colofs[x] + pos]
-            post := next post
-```
-
-Note: when `pos < 0` the copy still starts at the **first** source byte (the clipped-off
-top is not skipped in the source) — original bug, rendering only. A reimplementation may
-fill uncovered composite bytes with 0.
-
-### R_GetColumn(tex, col)
-
-```
-col &= texturewidthmask[tex]
-lump := texturecolumnlump[tex][col]; ofs := texturecolumnofs[tex][col]
-if lump > 0: return lumpdata(lump) + ofs
-build composite if needed; return composite[tex] + ofs
-```
-
-### 5.4 Texture name lookup
-
-```
-R_CheckTextureNumForName(name):
-    if name[0] == '-': return 0                      // "no texture"; ANY name starting with '-'
-    for i in 0 .. numtextures-1:                      // FORWARD scan: first match wins
-        if strncasecmp(textures[i].name, name, 8) == 0: return i
-    return -1
-R_TextureNumForName(name): -1 → fatal "R_TextureNumForName: %s not found"
-```
-
-- Comparison is case-insensitive, at most 8 chars, stops at NUL.
-- Unlike lumps, the **first** definition wins (TEXTURE1 before TEXTURE2).
-- Texture number 0 means "no texture" everywhere in the renderer, so the first
-  texture in TEXTURE1 (a dummy, `AASTINKY`/`AASHITTY` in the IWADs) can never be
-  displayed; a sidedef naming it gets 0 = nothing.
-
-### 5.5 Flats
-
-Lumps between `F_START`/`F_END` (§1). Each flat is 4096 bytes: 64×64 palette indices,
-row-major (`index = y*64 + x`). No header.
-
-```
-R_FlatNumForName(name):
-    i := W_CheckNumForName(name)       // ANY lump with that name, last wins
-    if i == -1: fatal "R_FlatNumForName: %.8s not found"
-    return i - firstflat
-```
-
-The result is not range-checked (a same-named non-flat lump later in the lump list
-would yield a bogus number). `flattranslation[i] = i` (`numflats + 1` entries). The sky
-flat name is `F_SKY1` (`skyflatnum`, chapter 09). Flat animations depend on consecutive
-lump order (chapter 08).
-
-### 5.6 Sprites
-
-#### R_InitSpriteLumps
-For each lump `firstspritelump + i` (`i` in `0..numspritelumps-1`):
-`spritewidth[i] = width << 16`, `spriteoffset[i] = leftoffset << 16`,
-`spritetopoffset[i] = topoffset << 16` (from the patch header).
-
-#### R_InitSprites / R_InitSpriteDefs
-
-Sprite name list: `data/sprnames.json` (138 names, index = `spritenum_t`).
-
-Lump naming: `NNNNFR[FR]` — 4-char sprite name, frame letter `F` (`'A'` = frame 0, up
-to `']'` = 28), rotation digit `R` (`'0'` = all rotations, `'1'..'8'` = specific view),
-optionally a second frame/rotation pair that uses the same lump **mirrored**.
-
-```
-for each sprite index s (in sprnames order):
-    sprtemp[0..28]: rotate := -1, lump[0..7] := -1, flip[0..7] := 0xFF
-    maxframe := -1
-    for l from firstspritelump to lastspritelump (lump order):
-        if first 4 bytes of lumpinfo[l].name == sprnames[s] (exact bytes, case-sensitive):
-            frame := name[4] - 'A'; rot := name[5] - '0'
-            patched := modifiedgame ? W_GetNumForName(name) : l      // PWAD replacement
-            InstallSpriteLump(patched, frame, rot, flipped=false)
-            if name[6] != 0:
-                InstallSpriteLump(l, name[6]-'A', name[7]-'0', flipped=true)   // note: l, not patched
-    if maxframe == -1: sprites[s].numframes := 0; continue     // sprite absent: allowed
-    maxframe++
-    for frame in 0 .. maxframe-1:
-        rotate == -1 → fatal "No patches found for %s frame %c"
-        rotate == 1 and any lump[r] == -1 → fatal "Sprite %s frame %c is missing rotations"
-    sprites[s].numframes := maxframe; sprites[s].spriteframes := sprtemp[0..maxframe-1]
-
-InstallSpriteLump(lump, frame, rot, flipped):        // frame, rot treated as unsigned
-    if frame >= 29 or rot > 8: fatal "Bad frame characters in lump %i"
-    maxframe := max(maxframe, frame)
-    if rot == 0:
-        if sprtemp[frame].rotate == 0: fatal "...has multip rot=0 lump"
-        if sprtemp[frame].rotate == 1: fatal "...has rotations and a rot=0 lump"
-        sprtemp[frame].rotate := 0
-        for r in 0..7: lump[r] := lump - firstspritelump; flip[r] := flipped
-        return
-    if sprtemp[frame].rotate == 0: fatal "...has rotations and a rot=0 lump"
-    sprtemp[frame].rotate := 1
-    r := rot - 1
-    if lump[r] != -1: fatal "...has two lumps mapped to it"
-    lump[r] := lump - firstspritelump; flip[r] := flipped
-```
-
-Stored lump numbers are relative to `firstspritelump` (int16). `spriteframe_t` =
-`{rotate, lump[8], flip[8]}`. The renderer picks
-`rot = (angleFromViewerToThing − thing.angle + (ANG45/2)*9) >> 29` and uses `lump[rot]`,
-`flip[rot]` (chapter 09); index 0 corresponds to name digit `1` (thing faces the viewer).
-The sprite/frame of a mobj comes from its state (`data/states.json`; frame low 15 bits,
-bit 15 = full-bright).
-
-### 5.7 PLAYPAL and COLORMAP
-
-**PLAYPAL**: 14 palettes × 256 entries × 3 bytes (R, G, B, 0..255) = 10752 bytes.
-
-| Palette | Use (st_stuff.c constants) |
+| 0 | first point |
+| 2 | second point |
+| 4 | line flags |
+| 6 | line special |
+| 8 | tag |
+| 10 | front side |
+| 12 | back side, or −1 for none |
+
+| Line flag | Meaning |
 |---|---|
-| 0 | normal |
-| 1..8 | damage / berserk red (`STARTREDPALS = 1`, `NUMREDPALS = 8`) |
-| 9..12 | item pickup yellow (`STARTBONUSPALS = 9`, `NUMBONUSPALS = 4`) |
-| 13 | radiation suit green (`RADIATIONPAL = 13`) |
+| 1 | blocks all objects except missiles (chapter 05) |
+| 2 | blocks monsters |
+| 4 | two-sided |
+| 8 | the upper texture starts at the top edge (chapter 09) |
+| 16 | the lower or middle texture starts at the bottom edge (chapter 09) |
+| 32 | secret: the automap shows it as an ordinary wall, and monsters can't use it |
+| 64 | blocks sound (chapter 06) |
+| 128 | never shown on the automap |
+| 256 | seen: shown on the automap. The game sets it when the line is drawn |
 
-The selected palette is passed through `gammatable[usegamma]` (5 levels, `v_video.c`)
-when sent to the display (chapters 09/10).
+When the level is loaded, each line also gets:
 
-**COLORMAP**: 34 maps × 256 bytes = 8704 bytes; each map translates a palette index to a
-palette index.
+- its **length in x and y**: second point minus first point, with wraparound.
+- its **bounding box**: the smaller and larger x, and the smaller and larger y, of its two points.
+- its **slope**: *vertical* if its x length is 0. Otherwise *horizontal* if its y length is 0. Otherwise *rising* if its
+  y length divided by its x length (chapter 02 §3) is above 0, and *falling* if not.
+- its **front sector** and **back sector**: the sectors of its front and back side. A side number of −1 means that there
+  is none. A line must have a front sector; one without is a fatal error.
 
-| Map | Use |
+The back sector depends only on the back side, and **not** on the flag two-sided.
+
+### 2.3 Sides
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | x offset of the textures |
+| 2 | 2 | y offset of the textures |
+| 4 | 8 | name of the upper texture |
+| 12 | 8 | name of the lower texture |
+| 20 | 8 | name of the middle texture |
+| 28 | 2 | sector |
+
+The names become texture numbers (§4.3). An unknown name is a fatal error.
+
+### 2.4 Points
+
+x at offset 0 and y at offset 2.
+
+### 2.5 Wall pieces
+
+A wall piece is the part of one side of a line that borders one subsector.
+
+| Offset | Field |
 |---|---|
-| 0..31 | light levels, 0 = brightest (`NUMCOLORMAPS = 32`; light tables, chapter 09) |
-| 32 | invulnerability (inverse grey; `INVERSECOLORMAP = 32`, `p_user.c`) |
-| 33 | all black; not referenced by the engine |
+| 0 | start point |
+| 2 | end point |
+| 4 | angle: the upper 16 bits of an angle; the lower 16 bits are 0 |
+| 6 | line |
+| 8 | which side of the line it belongs to: 0 front, 1 back |
+| 10 | offset: distance along the line from the start of the side to the start of the piece |
 
-The light-amplification visor uses fixed map 1. (`R_InitColormaps` aligns the buffer to
-256 bytes — irrelevant to a reimplementation.)
+A piece uses the textures of its side. Its **front sector** is the sector of that side. If that side doesn't exist, it
+is a fatal error.
 
-### 5.8 R_InitTranslationTables (player colours)
+Its **back sector** depends on the line's flag two-sided, unlike the back sector of a line:
 
-Three 256-byte tables:
+- Without the flag, it has none, even if the line has a side there.
+- With the flag, it is the sector of the line's other side.
+- With the flag, but without an existing other side, it is a made-up sector with its floor at raw 1675863, its ceiling
+  at raw 7341812, and 0 for its light, special, tag, floor flat and ceiling flat. An original mistake that must be kept.
 
-```
-for i in 0..255:
-    if 0x70 <= i <= 0x7F:                      // the green ramp
-        table0[i] := 0x60 + (i & 0xF)          // grey
-        table1[i] := 0x40 + (i & 0xF)          // brown
-        table2[i] := 0x20 + (i & 0xF)          // red
-    else:
-        table0[i] := table1[i] := table2[i] := i
-```
+### 2.6 Subsectors
 
-Selection: mobj flags bits 26–27 (`MF_TRANSLATION = 0x0C000000`, `MF_TRANSSHIFT = 26`);
-value `t` ∈ 1..3 → `table[t-1]`; 0 = untranslated. `P_SpawnPlayer` sets
-`t = playernumber` (0-based) for players 2..4, so player 1 green (untranslated), player 2
-grey (table0), player 3 brown (table1), player 4 red (table2).
+The number of wall pieces at offset 0, and the first wall piece at offset 2. The pieces of a subsector follow each
+other. A subsector belongs to the front sector of its first wall piece.
 
-### 5.9 Other lumps referenced only by name
+### 2.7 Splits
 
-- `ENDOOM` — 4000-byte 80×25 text-mode screen (char, attribute pairs) shown on exit by
-  the DOS version; unused by linuxdoom.
-- `GENMIDI` — OPL2 instrument bank for the DOS music driver (chapter 11 for MUS);
-  not read by linuxdoom.
-- `DMXGUS` — Gravis UltraSound patch mapping for the DOS driver; not read by linuxdoom.
-- Sound (`DS*`), music (`D_*`), PC speaker (`DP*`), demos (`DEMO1..4`), status bar,
-  menu and intermission graphics: chapters 10–12.
+A split divides an area by a straight line into a right and a left part. Together the splits form a tree that leads to
+the subsectors.
 
-## 6. Zone memory (`z_zone.c`)
+| Offset | Field |
+|---|---|
+| 0, 2 | x, y of a point on the dividing line |
+| 4, 6 | direction of the dividing line, in x and y |
+| 8 to 14 | box around the right part: top, bottom, left, right |
+| 16 to 22 | box around the left part, in the same order |
+| 24 | right part, unsigned |
+| 26 | left part, unsigned |
 
-The original allocates from a 6 MiB zone heap (`mb_used = 6`) with purge tags
-(`PU_STATIC 1`, `PU_SOUND 2`, `PU_MUSIC 3`, `PU_DAVE 4`, `PU_LEVEL 50`, `PU_LEVSPEC 51`,
-`PU_PURGELEVEL 100`, `PU_CACHE 101`). It has **no observable effect on game state**: a
-reimplementation needs no zone allocator. Only side effects worth knowing: exhaustion is
-fatal (`"Z_Malloc: failed on allocation of %i bytes"`, only with very large PWADs);
-`Z_Malloc` does not clear memory (noted above where it shows: composite textures, short
-REJECT); level teardown frees everything tagged `PU_LEVEL`/`PU_LEVSPEC` (all mobjs and
-special thinkers).
+A part with its highest bit (32768) set is a subsector; the remaining 15 bits are its number. Otherwise it is the number
+of another split. The tree starts at the **last** split. A map without splits has only subsector 0.
 
-## Quirks to preserve
+To find the subsector of a point, start at the last split and go on to the part that the point lies in, until that part
+is a subsector. The test for the side, with its roundings, is in chapter 05. The **sector of an object** is the one that
+its subsector belongs to.
 
-1. Lump lookup scans backwards (last wins), upper-cases only the query, compares 8 raw
-   bytes; names are NUL-padded after the first NUL.
-2. Marker ranges use the **last** `F_START/F_END`, `S_START/S_END`.
-3. Map lumps located by position after the label, not by name.
-4. `P_LoadThings` `break`s (not `continue`s) at the first Doom II–only monster in
-   non-commercial games.
-5. Player starts (types 1–4) and deathmatch starts (11, max 10) bypass skill and
-   multiplayer flags; type ≤ 0 is treated as a player start (undefined).
-6. Thing angle snapped with `ANG45 * (angle / 45)` (division toward zero).
-7. RNG consumption: every `P_SpawnMobj` + random initial tics for map things.
-8. `P_GroupLines`: `M_AddToBox` `else if`, `/2` toward zero, line order = linedef index
-   order, blockbox clamping only on one side each.
-9. Seg backsector depends on `ML_TWOSIDED`; line backsector does not.
-10. BLOCKMAP lists' leading 0 is iterated as linedef 0; entries are signed int16.
-11. Texture lookup: forward scan, first match wins, case-insensitive; `-…` → 0;
-    texture 0 is invisible.
-12. `R_FlatNumForName` uses plain lump lookup minus `firstflat`.
-13. Texture width mask = largest power of two ≤ width; wall rows wrap at 128;
-    `R_GenerateLookup` early return; composite memory uncleared (render-only).
-14. Sprite install uses `patched` lump for the first frame and the raw lump for the
-    mirrored frame.
+### 2.8 Sectors
 
-## Verification
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | floor height |
+| 2 | 2 | ceiling height |
+| 4 | 8 | name of the floor flat |
+| 12 | 8 | name of the ceiling flat |
+| 20 | 2 | light |
+| 22 | 2 | sector special |
+| 24 | 2 | tag |
 
-- Parse the IWAD header and directory; `W_CheckNumForName("e1m1")` (Doom) or `"map01"`
-  (Doom II) returns the same index as an exact-case search for `E1M1`/`MAP01`; adding a
-  PWAD with that name changes the result to the PWAD's lump.
-- For every IWAD map: `numvertexes = len(VERTEXES)/4`, `numlines = len/14`,
-  `numsides = len/30`, `numsegs = len/12`, `numsubsectors = len/4`, `numnodes = len/28`,
-  `numsectors = len/26`, `numthings = len/10`; REJECT length ≥ ceil(numsectors²/8);
-  `P_GroupLines` per-sector line counts match (no "miscounted").
-- Thing counts after `P_LoadThings` on E1M1 at each skill equal the intermission totals
-  (`totalkills`, `totalitems`) shown by the original.
-- Starting `DEMO1` of the IWAD, `prndindex` after `P_SetupLevel` equals the number of
-  spawned mobjs + spawned map things with `tics > 0` + light/strobe sectors (types 1, 2,
-  3, 4) — compare against a reference build if available.
-- `R_TextureNumForName("-") == 0`; `R_TextureNumForName("aastinky") == 0` in DOOM.WAD;
-  texture count equals `n(TEXTURE1) + n(TEXTURE2)`.
-- `numflats = F_END − F_START − 1`; `R_FlatNumForName("F_SKY1")` is in range.
-- `R_InitSprites` completes without fatal errors on DOOM.WAD, DOOM2.WAD and Freedoom; in
-  DOOM1/DOOM.WAD the Doom II–only sprites have `numframes == 0`.
-- Translation: `table0[0x70] == 0x60`, `table2[0x7F] == 0x2F`, `table1[0x6F] == 0x6F`.
-- PLAYPAL length 10752, COLORMAP length 8704 (34 maps) in all IWADs.
+The names become flat numbers (§4.4). At the start of a level no sector has a mover, an object that it heard, or a noise
+value (chapter 06).
+
+When everything is loaded, each sector also gets three things:
+
+**Its list of lines**: every line whose front or back sector it is, in the order of the line numbers. A line with the
+same sector on both sides is in the list once. Many rules of chapters 06 and 08 go through this list, and its order
+matters. Placed one after the other in sector order, the lists of all sectors form one long list. A rule in chapter 08
+reads on into the next sector's part.
+
+**Its center**, from which its sounds come. It is the middle of a box around its lines:
+
+1. The west and south edges start at the highest number, the east and north edges at the lowest.
+2. Go through the lines in the order of the list, and for each line through its first and then its second point. If the
+   point's x is less than the west edge, it becomes the new west edge. **Only otherwise**, if it is greater than the
+   east edge, it becomes the new east edge. Treat y in the same way with the south and the north edge.
+3. The center's x is the sum of the west and east edges, with wraparound, divided by 2 and cut off toward zero. The
+   center's y is found the same way from south and north. Its z is 0.
+
+"Only otherwise" is an original mistake that must be kept: a point that moves the west edge never moves the east edge.
+If each point is further west than the one before, the east edge keeps its start value. The center of a sector without
+lines is at (0, 0).
+
+**Its block range**: the blocks in which objects are checked when the sector moves (chapter 05). It comes from the edges
+of the same box, as found in step 2. The column or row of an edge is (edge − origin of the blockmap ± 32 units) ÷ 128
+units, with wraparound, rounded down. The 32 units are added for east and north, and subtracted for west and south. East
+is at most the last column and north at most the last row. West and south are at least 0. The opposite limits are not
+checked.
+
+### 2.9 Sight table
+
+One bit for each pair of sectors. If the bit is set, there is no line of sight between them (chapter 05).
+
+For an object in sector *a* that looks at one in sector *b*, the bit has the number *a* × number of sectors + *b*. Bit
+number *n* is in byte *n* ÷ 8, rounded down. Within the byte it is the bit with the value 2 to the power of the
+remainder of *n* ÷ 8, so the lowest bit comes first.
+
+A full table has (number of sectors)² ÷ 8 bytes, rounded up. If the lump is shorter, the bytes after its end are the
+following 16, and after those 0. An original mistake that must be kept.
+
+| Missing bytes | Value |
+|---|---|
+| first to fourth | 4 × *n* + 24 as a 32-bit number, where *n* is the length of the lists of lines (§2.8) of all sectors together |
+| fifth to eighth | 0 |
+| ninth to twelfth | 50, 0, 0, 0 |
+| thirteenth to sixteenth | `0x11`, `0x4A`, `0x1D`, 0 |
+
+### 2.10 Blockmap
+
+A list of signed 16-bit numbers. The map lies under a grid of blocks of 128 × 128 units.
+
+| Place in the list | Contents |
+|---|---|
+| 0, 1 | x and y of the origin, the southwest corner of the grid |
+| 2 | number of columns |
+| 3 | number of rows |
+| from 4 on | for each block, the place in this list where its line list starts. The blocks go row by row from the south, and in a row from west to east |
+| after that | the line lists: line numbers, ended by −1 |
+
+The column of a position is (x − x of the origin) ÷ 128 units, rounded down, with wraparound in the subtraction. The row
+is found the same way from y. Positions west or south of the origin give negative numbers.
+
+**An original mistake that must be kept:** it is usual to start each line list with a 0 that isn't meant as a line. The
+game doesn't skip it. So line 0 counts as present in every block whose list starts that way (chapter 05).
+
+The game never creates a blockmap itself. At the start of a level there are no objects in any block.
+
+## 3. Level start
+
+A level start happens in this order. Draws are made only in steps 7, 8 and 10.
+
+1. The totals of kills, items and secrets in the level become 0, and so do the kills, items and secrets of all four
+   players. The highest frag count for the intermission is 0 and the par time is 180 seconds until chapter 01 replaces
+   it.
+2. The eye height in the level becomes raw 1 for the local player, even if another player's view is shown.
+   This is the sign that no tic of the level has run yet (chapter 04).
+3. All sounds stop and the level's music is chosen (chapter 11).
+4. All objects and movers of the previous level are gone.
+5. The map is found by its name. If it is missing, it is a fatal error. The level clock becomes 0.
+6. The map is loaded, with everything from §2. The queue of dead players' bodies and the list of deathmatch starts
+   (chapter 04) are emptied.
+7. The things of the map are placed, in the order of the lump (chapter 04). This includes the players' bodies, except in
+   deathmatch.
+8. In deathmatch, each player in the game gets a body at a random start, in the order of the player numbers (chapter
+   04).
+9. The list of items to come back (chapter 04) is emptied.
+10. The sector specials and line specials start (chapter 08).
+
+The position of the random sequence is not reset here (chapter 02 §9).
+
+## 4. Pictures
+
+### 4.1 Picture format
+
+Walls, sprites and the pictures of menus and status bar share one format. Only the pixels that are visible are stored.
+
+| Offset | Type | Field |
+|---|---|---|
+| 0 | signed 16-bit | width |
+| 2 | signed 16-bit | height |
+| 4 | signed 16-bit | left offset: how far the picture's left edge is to the left of its anchor point |
+| 6 | signed 16-bit | top offset: how far its top edge is above the anchor point |
+| 8 | signed 32-bit, one per column | offset of each column from the start of the lump |
+
+A column is a series of **strips**, each a vertical run of pixels:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | row of the first pixel, 0 to 254. 255 ends the column, with no further fields |
+| 1 | 1 | number of pixels *n* |
+| 2 | 1 | unused |
+| 3 | *n* | the pixels, as color numbers |
+| 3 + *n* | 1 | unused |
+
+The next strip follows directly. Rows always count from the top of the picture. Rows that no strip covers are
+transparent.
+
+### 4.2 Wall textures
+
+A wall texture is put together from one or more pictures (**patches**).
+
+**`PNAMES`** lists the patches: their number as a signed 32-bit number, then a name of 8 bytes for each. Each name is
+found like any other lump (§1.3). A missing patch is a fatal error only if a texture uses it.
+
+**`TEXTURE1`** and **`TEXTURE2`** define the textures. `TEXTURE2` may be missing. Each starts with the number of
+textures, a signed 32-bit number. Then follows for each texture its offset from the start of the lump, also signed
+32-bit. An offset greater than the length of the lump is a fatal error.
+
+| Offset | Type | Texture |
+|---|---|---|
+| 0 | 8 bytes | name |
+| 8 | 4 bytes | unused |
+| 12 | signed 16-bit | width |
+| 14 | signed 16-bit | height |
+| 16 | 4 bytes | unused |
+| 20 | signed 16-bit | number of patches |
+| 22 | 10 bytes each | the patches |
+
+| Offset | Type | Patch in a texture |
+|---|---|---|
+| 0 | signed 16-bit | column of the texture where the patch's left edge lies. It can be negative |
+| 2 | signed 16-bit | row of the texture where its top edge lies. It can be negative |
+| 4 | signed 16-bit | number of the patch in `PNAMES`, from 0 |
+| 6 | 4 bytes | unused |
+
+The left and top offsets in the patch's own picture are ignored.
+
+**Width.** A texture repeats after the largest power of two that isn't greater than its width. A texture with a width of
+72 repeats after 64 columns, and its last 8 columns are never shown. An original mistake that must be kept.
+
+**How columns are made.** For each column, count the patches that cover it. What lies outside the texture's width
+doesn't count.
+
+- **One patch:** the texture uses the column of the patch as it is in the file, starting at the first pixel of its first
+  strip. It ignores the row of the patch in the texture and the row of the strip. An original mistake that must be kept.
+- **Several patches:** the column is put together. Each patch, in the order of the texture, writes the pixels of its
+  strips at its row plus the strip's row, and later patches cover earlier ones. Pixels below the texture are cut off.
+  Pixels above it are cut off in number, but **an original mistake that must be kept**: the pixels that remain are the
+  first of the strip and not the last.
+- The columns put together this way are stored one after the other from left to right, each with the height of the
+  texture. If a texture's stored columns before the current one already take more than 65536 bytes minus the height, it
+  is a fatal error.
+- **No patch:** a message is written, and for this texture the steps after it stop: columns further right with several
+  patches are not put together, and use the column of their last patch like a column with one patch. What the empty
+  column shows is undefined.
+
+Only the lowest 16 bits of a column's position in its patch or in the stored columns are kept. The number of patches on
+a column is kept as 8 bits, so 256 patches count as none.
+
+Walls read 128 rows from the start of a column, whatever the texture's height is. What appears when that goes past the
+column's end, and when a column that was put together is used for a wall with holes, is in chapter 09.
+
+### 4.3 Texture numbers
+
+Textures are numbered from 0, first those of `TEXTURE1`, then those of `TEXTURE2`.
+
+- A name that starts with `-` means no texture, number 0.
+- Otherwise the **first** texture with the name counts, unlike for lumps. Capitals and small letters are the same, and
+  at most 8 letters are compared.
+
+Number 0 always means "no texture". So the first texture in `TEXTURE1` can never be seen on a wall.
+
+Animated textures and switches are in chapter 08.
+
+### 4.4 Flats
+
+A **flat** is the picture of a floor or ceiling. It is a lump of 4096 bytes: 64 rows of 64 color numbers, from the top
+row on, without a header.
+
+The number of a flat is the number of its lump minus the number of the first lump after the start marker (§1.3). Empty
+lumps in the range also take up a number. A name is looked up among **all** lumps, so the last lump with that name
+counts, even if it isn't a flat. Its number can then be negative or beyond the last flat. An unknown name is a fatal
+error.
+
+Animated flats are in chapter 08. The flat that stands for the sky is in chapter 09.
+
+### 4.5 Sprites
+
+A **sprite** is a set of pictures that belong together. Each has a letter, and can have one view from all sides or eight
+views. `sprites.json` lists the four-letter names. A state names the sprite and the picture (chapter 00).
+
+The lumps in the sprite range are named like this:
+
+| Place in the name | Meaning |
+|---|---|
+| 1 to 4 | the sprite's name, capitals or not |
+| 5 | the picture: `A` is picture 0, `B` is 1 and so on. After `Z` come `[`, `\` and `]` for 26 to 28 |
+| 6 | the view: 0 for all directions, 1 to 8 for one of them. 1 is from the front |
+| 7 and 8 | optional: another picture and view that use the same lump **mirrored** |
+
+The views 2 to 8 go around the object in steps of 45°. Chapter 09 says which one is shown.
+
+For each sprite name, all lumps in the range are used in their order. Lumps that don't belong to any name in the list
+are ignored. If any `-file` was given, the picture and view from places 5 and 6 use the last lump with the same **full
+name** in the whole list (§1.3), so that a PWAD can replace it. The mirrored picture still uses the lump from the range.
+An original mistake that must be kept. Width and offsets of a lump outside the range are undefined.
+
+These are fatal errors:
+
+- any other character in places 5 to 8, also a small letter for the picture
+- a picture with a view 0 and also another lump, whether view 0 or one of 1 to 8
+- two lumps for the same view of a picture
+- a picture with some of the views 1 to 8, but not all
+- a gap: a picture is missing although a later one exists
+
+A sprite without any lump is allowed. It has no pictures.
+
+### 4.6 Colors
+
+**`PLAYPAL`** holds 14 palettes. Each has 256 colors of three bytes: red, green, blue, 0 to 255. That makes 10752 bytes.
+
+| Palette | Used for |
+|---|---|
+| 0 | normal view |
+| 1 to 8 | red: damage and the berserk pack, from weak to strong |
+| 9 to 12 | yellow: items picked up, from weak to strong |
+| 13 | green: radiation suit |
+
+Chapter 10 says when each one is shown. The brightness curve of `gamma.json` is applied on the way to the display.
+
+**`COLORMAP`** holds 34 **light tables** of 256 bytes, 8704 bytes in all. Each gives the color number that replaces
+another one.
+
+| Light table | Used for |
+|---|---|
+| 0 to 31 | brightness, from 0, full brightness, to 31, darkest (chapter 09) |
+| 32 | invulnerability: shades of gray, with light and dark swapped |
+| 33 | all black, never used |
+
+The light visor uses light table 1 for everything.
+
+### 4.7 Player colors
+
+The bodies of players 1 to 3 are drawn with other colors in place of the 16 greens, color numbers 112 to 127. The *n*-th
+green becomes the *n*-th color of another group. All other colors stay.
+
+| Player | Colors | Greens are replaced by |
+|---|---|---|
+| 0 | green | – |
+| 1 | gray | 96 to 111 |
+| 2 | brown | 64 to 79 |
+| 3 | red | 32 to 47 |
+
+The object's flags hold the player number, times 67108864, under the label color. An object with 0 there keeps its
+colors.
+
+## 5. Checks
+
+- `e1m1` and `E1M1` find the same lump. With a PWAD that has this map, it is the PWAD's lump.
+- For every map of an IWAD, the length of each lump in places 1 to 8 is a multiple of its record size. The sight table
+  has at least (number of sectors)² ÷ 8 bytes.
+- The totals of kills and items after the level start are those that the intermission shows for this skill.
+- Without a deathmatch, the number of draws at the level start is the number of objects created, plus the number of map
+  things with a limited first duration, plus the number of sectors with special 1, 2, 3 or 4.
+- The texture name `-` gives 0, and so does the name of the first texture in `TEXTURE1`.
+- The number of textures is the sum of both texture lumps.
+- All sprites of an IWAD load without an error. With a Doom IWAD the sprites that only Doom II has are without pictures.
+- For player 1, color 112 becomes 96. For player 3, color 127 becomes 47. For player 2, color 111 stays 111.

@@ -1,980 +1,607 @@
-# 04 — Objects and thinkers
-
-Source files: `p_tick.c`, `p_mobj.c`, `p_mobj.h`, `p_user.c`, `d_player.h`, `p_local.h`,
-and the thing-spawning parts of `p_setup.c` / `g_game.c`. Notation per `00-conventions.md`.
-Collision primitives (`P_TryMove`, `P_CheckPosition`, `P_SlideMove`, `P_AimLineAttack`,
-`P_SetThingPosition`, …) are specified in chapter 05; monster actions in 06; weapons,
-pickups and `P_DamageMobj` in 07; sector specials in 08.
-
-Every `P_Random()` call is marked **[RNG]**. The number and order of these calls is part
-of demo sync.
-
-## Constants (from `p_local.h`, `p_mobj.c`, `p_user.c`)
-
-| Name | Value | Notes |
-|---|---|---|
-| `FLOATSPEED` | `4*FRACUNIT` | float-towards-target step |
-| `MAXHEALTH` | 100 | |
-| `VIEWHEIGHT` | `41*FRACUNIT` | |
-| `MAPBLOCKUNITS` / `MAPBLOCKSIZE` | 128 / `128*FRACUNIT` | blockmap cell |
-| `MAPBLOCKSHIFT` | `FRACBITS+7` = 23 | |
-| `MAPBTOFRAC` | 7 | |
-| `PLAYERRADIUS` | `16*FRACUNIT` | (informational; real value from mobjinfo) |
-| `MAXRADIUS` | `32*FRACUNIT` | blockmap search margin |
-| `GRAVITY` | `FRACUNIT` | |
-| `MAXMOVE` | `30*FRACUNIT` | momentum clamp |
-| `USERANGE` | `64*FRACUNIT` | |
-| `MELEERANGE` | `64*FRACUNIT` | |
-| `MISSILERANGE` | `32*64*FRACUNIT` (2048 units) | |
-| `BASETHRESHOLD` | 100 | |
-| `ONFLOORZ` | `MININT` = `-2147483648` | sentinel z for `P_SpawnMobj` |
-| `ONCEILINGZ` | `MAXINT` = `2147483647` | sentinel z |
-| `ITEMQUESIZE` | 128 | item respawn queue (power of two) |
-| `STOPSPEED` | `0x1000` | |
-| `FRICTION` | `0xE800` | |
-| `MAXBOB` | `0x100000` (16 units) | |
-| `INVERSECOLORMAP` | 32 | invulnerability colormap index |
-| `ANG5` | `ANG90/18` = `0x038E38E3` | (integer division) |
-| `MAXPLAYERS` | 4 | |
-| `BODYQUESIZE` | 32 | (g_game.c) |
-| `MTF_EASY, MTF_NORMAL, MTF_HARD, MTF_AMBUSH` | 1, 2, 4, 8 | mapthing option bits; bit 16 = "not in single player" |
-| `INVULNTICS, INVISTICS, INFRATICS, IRONTICS` | 30·35, 60·35, 120·35, 60·35 | power durations (used in ch 07) |
-
-Enum indices (`weapontype_t`, `ammotype_t`, `powertype_t`, `card_t`, `skill_t`, state and
-mobj type numbers) are in `../data/enums.json` and in `doomdef.h` order:
-weapons `wp_fist=0, wp_pistol, wp_shotgun, wp_chaingun, wp_missile, wp_plasma, wp_bfg,
-wp_chainsaw, wp_supershotgun` (`NUMWEAPONS=9`, `wp_nochange=10`); powers
-`pw_invulnerability=0, pw_strength, pw_invisibility, pw_ironfeet, pw_allmap, pw_infrared`
-(`NUMPOWERS=6`); cards `it_bluecard=0, it_yellowcard, it_redcard, it_blueskull,
-it_yellowskull, it_redskull` (`NUMCARDS=6`); skills `sk_baby=0 … sk_nightmare=4`.
-
----
-
-## Thinkers (`p_tick.c`)
-
-### thinker_t and the thinker list
-
-```
-thinker_t { prev, next : thinker_t*;  function : pointer }
-```
-
-`function` has three meaningful kinds of value:
-
-1. a real routine (`P_MobjThinker`, `T_MoveFloor`, `T_VerticalDoor`, … ) — called with the
-   thinker as argument;
-2. `NULL` — the thinker is **kept in the list but skipped** (used to suspend plats and
-   ceilings "in stasis", ch 08);
-3. the sentinel `-1` ("removed") — the thinker is unlinked and freed the next time
-   `P_RunThinkers` reaches it.
-
-An implementation must keep these three states distinct. Code elsewhere identifies mobjs by
-testing `function == P_MobjThinker` while walking the list (boss-death checks, brain target
-search, savegames) — a removed mobj (`-1`) must **not** match.
-
-There is one global doubly-linked circular list with a sentinel head `thinkercap`.
-
-- `P_InitThinkers()`: `thinkercap.prev = thinkercap.next = &thinkercap`. Called from
-  `P_SetupLevel` (and savegame load).
-- `P_AddThinker(t)`: append at the **tail** (`thinkercap.prev`). Order of creation = order
-  of execution.
-- `P_RemoveThinker(t)`: only sets `t.function := -1`. Nothing is unlinked or freed yet.
-
-### P_RunThinkers
-
-```
-current := thinkercap.next
-while current != &thinkercap:
-    if current.function == -1:
-        unlink current (current.next.prev := current.prev; current.prev.next := current.next)
-        free current          // original reads current.next after Z_Free; save it first
-    else if current.function != NULL:
-        current.function(current)
-    current := current.next
-```
-
-Consequences that matter for sync:
-
-- Thinkers appended during the walk (missiles, puffs, blood, spawned monsters, new
-  doors/floors created by a line activated during a mobj's move) are **run in the same
-  tic**, when the walk reaches the tail. Likewise mobjs spawned during `P_PlayerThink` (which
-  runs before `P_RunThinkers`) run their first `P_MobjThinker` in the same tic.
-- A thinker removed before its turn this tic is not run; it is freed when reached. One
-  removed after its turn is freed next tic.
-- After `current.function(current)` returns, `current.next` is read; if the routine
-  removed `current`, `next` is still intact (removal never unlinks immediately).
-- Freed memory: in the original, other objects may still hold pointers (`target`,
-  `tracer`, `player->attacker`) to a freed mobj; the zone allocator leaves the freed block's
-  contents intact until the block is reused. A reimplementation should keep removed mobj
-  records readable (with their last field values) as long as references exist (e.g.
-  garbage-collected or reference-counted records) rather than recycling them. Note that a
-  mobj removed through `P_SetMobjState(mo, S_NULL)` has `state = NULL` (index 0 = `S_NULL`).
-
-### P_Ticker
-
-Called once per game tic from `G_Ticker` when `gamestate == GS_LEVEL` (ch 01).
-
-```
-P_Ticker():
-    if paused: return
-    if !netgame && menuactive && !demoplayback && players[consoleplayer].viewz != 1:
-        return                      // menu pauses single player, but only after one tic ran
-    for i in 0..MAXPLAYERS-1:
-        if playeringame[i]: P_PlayerThink(&players[i])
-    P_RunThinkers()
-    P_UpdateSpecials()              // ch 08: animated flats/textures, scrollers, button timers
-    P_RespawnSpecials()             // deathmatch item respawn, below
-    leveltime := leveltime + 1
-```
-
-`leveltime` is set to 0 in `P_SetupLevel`, so during the first tic of a level
-`leveltime == 0`, and every reader inside a tic sees the pre-increment value.
-`P_SetupLevel` sets `players[consoleplayer].viewz := 1` as a "no tic has run yet" marker;
-`P_CalcHeight` overwrites it on the first tic.
-
----
-
-## Map objects (`p_mobj.h`)
-
-### mobj_t fields
-
-| Field | Type | Meaning |
-|---|---|---|
-| `thinker` | thinker_t | list links + function (`P_MobjThinker`) |
-| `x, y, z` | fixed | origin = bottom centre |
-| `snext, sprev` | mobj* | sector thing list links (unless `MF_NOSECTOR`) |
-| `angle` | angle_t | facing |
-| `sprite` | int | sprite number (from state) |
-| `frame` | int | frame, bit 15 (`0x8000`) = fullbright |
-| `bnext, bprev` | mobj* | blockmap cell links (unless `MF_NOBLOCKMAP`) |
-| `subsector` | subsector* | subsector containing (x,y); always valid |
-| `floorz, ceilingz` | fixed | highest floor / lowest ceiling contacted at last position check |
-| `radius, height` | fixed | collision box (copied from mobjinfo; can be changed) |
-| `momx, momy, momz` | fixed | momentum per tic |
-| `validcount` | int | unused by game logic |
-| `type` | int | mobjtype index |
-| `info` | mobjinfo* | `&mobjinfo[type]` |
-| `tics` | int | tics left in current state; `-1` = forever |
-| `state` | state* | current state (index into `states`) |
-| `flags` | int | `MF_*` bits |
-| `health` | int | |
-| `movedir` | int | 0..7 monster walking direction, 8 = `DI_NODIR` (ch 06) |
-| `movecount` | int | monsters: steps before new direction; corpses: nightmare respawn timer |
-| `target` | mobj* | attack target; for missiles: the shooter |
-| `reactiontime` | int | tics before attacking / player freeze after teleport |
-| `threshold` | int | tics to keep chasing current target |
-| `player` | player* | non-NULL for player bodies (and voodoo dolls) |
-| `lastlook` | int | 0..3, next player index to look for |
-| `spawnpoint` | mapthing_t | copy of the map thing (x, y, angle, type, options; all int16) |
-| `tracer` | mobj* | revenant tracer target, arch-vile fire, etc. |
-
-### MF_ flags
-
-Bit values are in `../data/mobjflags.json`. Exact effect of each:
-
-| Flag | Value | Effect in the engine |
-|---|---|---|
-| `MF_SPECIAL` | 0x1 | Pickup: `PIT_CheckThing` calls `P_TouchSpecialThing` when the mover has `MF_PICKUP`. Non-dropped specials enter the item respawn queue on removal. |
-| `MF_SOLID` | 0x2 | Blocks movement of other things (`PIT_CheckThing`). Cleared on death/gibbing. |
-| `MF_SHOOTABLE` | 0x4 | Can be damaged; hit by hitscan/aim, radius attacks, crushers, telefrags. Cleared on death. |
-| `MF_NOSECTOR` | 0x8 | Not linked into the sector thing list (invisible to renderer). |
-| `MF_NOBLOCKMAP` | 0x10 | Not linked into blockmap: cannot be collided with or hit, but can still move and collide (missiles, puffs, blood, decorations without collision). |
-| `MF_AMBUSH` | 0x20 | Deaf monster (ch 06); set from `MTF_AMBUSH`. |
-| `MF_JUSTHIT` | 0x40 | Set when damaged; makes the monster try to attack back (ch 06/07). |
-| `MF_JUSTATTACKED` | 0x80 | Monsters: take a step before attacking again. Players: set by the chainsaw (`A_Saw`); `P_PlayerThink` then forces forward motion for one tic. |
-| `MF_SPAWNCEILING` | 0x100 | Spawn with z = `ONCEILINGZ`. |
-| `MF_NOGRAVITY` | 0x200 | No gravity in `P_ZMovement`. |
-| `MF_DROPOFF` | 0x400 | May move over drop-offs > 24 units (`P_TryMove`). |
-| `MF_PICKUP` | 0x800 | Picks up specials (players). |
-| `MF_NOCLIP` | 0x1000 | No position checks; also missiles with it do not explode on floor/ceiling. Mirrors `CF_NOCLIP` for players. |
-| `MF_SLIDE` | 0x2000 | Defined, never tested anywhere. |
-| `MF_FLOAT` | 0x4000 | Active floater: floats toward target height, ignores drop-off rule. |
-| `MF_TELEPORT` | 0x8000 | `P_TryMove` skips the step-height and ceiling checks and does not cross special lines. (No standard type has it.) |
-| `MF_MISSILE` | 0x10000 | Projectile: explodes on blocking, damages on contact, no friction, ignores `ML_BLOCKING`/`ML_BLOCKMONSTERS`. Cleared when it explodes. |
-| `MF_DROPPED` | 0x20000 | Item dropped by a dying monster: never queued for respawn; removed by crushers. |
-| `MF_SHADOW` | 0x40000 | Fuzz drawing; monsters aiming at a shadowed target get angle noise; partial invisibility for players. |
-| `MF_NOBLOOD` | 0x80000 | Hitscan spawns a puff instead of blood. |
-| `MF_CORPSE` | 0x100000 | Keeps sliding off ledges (friction exception); set on death. |
-| `MF_INFLOAT` | 0x200000 | Floater is currently adjusting height via a move (no auto-float in `P_ZMovement`). |
-| `MF_COUNTKILL` | 0x400000 | Counted in `totalkills` at map spawn; kill credited on death; enables nightmare respawn. |
-| `MF_COUNTITEM` | 0x800000 | Counted in `totalitems` at map spawn; item credit on pickup. |
-| `MF_SKULLFLY` | 0x1000000 | Lost soul charging. |
-| `MF_NOTDMATCH` | 0x2000000 | Not spawned in deathmatch. |
-| `MF_TRANSLATION` | 0xC000000 | 2-bit player colour translation (`flags >> 26 & 3`). |
-
-`MF_TRANSSHIFT = 26`.
-
----
-
-## P_SetMobjState
-
-```
-P_SetMobjState(mobj, state) -> bool:
-    do:
-        if state == S_NULL:
-            mobj.state := NULL (S_NULL)
-            P_RemoveMobj(mobj)
-            return false
-        st := &states[state]
-        mobj.state  := st
-        mobj.tics   := st.tics
-        mobj.sprite := st.sprite
-        mobj.frame  := st.frame
-        if st.action != NULL:
-            st.action(mobj)          // may itself call P_SetMobjState, P_Random, spawn things…
-        state := st.nextstate        // st = the state set in THIS iteration
-    while mobj.tics == 0
-    return true
-```
-
-- Zero-tic states chain immediately, calling every action on the way, in one call.
-- The loop condition reads `mobj.tics`, which an action may have changed (e.g. by setting
-  another state through a nested `P_SetMobjState`). If after a nested state change the
-  current `tics` is non-zero, the loop ends; if it is 0, the loop continues with the
-  **outer** `st.nextstate`, not the nested one. Reproduce literally.
-- If an action removed the mobj (without S_NULL), the loop still evaluates `mobj.tics`
-  on the (still readable) record.
-- An infinite chain of 0-tic states hangs the original; no guard.
-
-## P_ExplodeMissile
-
-```
-P_ExplodeMissile(mo):
-    mo.momx := mo.momy := mo.momz := 0
-    P_SetMobjState(mo, mobjinfo[mo.type].deathstate)
-    mo.tics := mo.tics - (P_Random() & 3)          [RNG]
-    if mo.tics < 1: mo.tics := 1
-    mo.flags := mo.flags & ~MF_MISSILE
-    if mo.info.deathsound: S_StartSound(mo, deathsound)
-```
-
-The RNG call happens after the death state's action (if any) has run.
-
-## P_MobjThinker
-
-The thinker function of every mobj.
-
-```
-P_MobjThinker(mobj):
-    if mobj.momx != 0 || mobj.momy != 0 || (mobj.flags & MF_SKULLFLY):
-        P_XYMovement(mobj)
-        if mobj.thinker.function == -1: return          // removed
-    if mobj.z != mobj.floorz || mobj.momz != 0:
-        P_ZMovement(mobj)
-        if mobj.thinker.function == -1: return
-    if mobj.tics != -1:
-        mobj.tics := mobj.tics - 1
-        if mobj.tics == 0:
-            if !P_SetMobjState(mobj, mobj.state.nextstate): return
-    else:
-        // nightmare / -respawn monster respawning
-        if !(mobj.flags & MF_COUNTKILL): return
-        if !respawnmonsters: return
-        mobj.movecount := mobj.movecount + 1
-        if mobj.movecount < 12*35: return
-        if leveltime & 31: return
-        if P_Random() > 4: return                         [RNG]
-        P_NightmareRespawn(mobj)
-```
-
-`respawnmonsters` is true for skill nightmare or `-respawn` (ch 01). `movecount` is not
-reset on death: it continues from whatever the living monster had.
-
-## P_XYMovement
-
-```
-P_XYMovement(mo):
-    if mo.momx == 0 && mo.momy == 0:
-        if mo.flags & MF_SKULLFLY:
-            mo.flags &= ~MF_SKULLFLY
-            mo.momx := mo.momy := mo.momz := 0
-            P_SetMobjState(mo, mo.info.spawnstate)
-        return
-
-    player := mo.player
-    clamp mo.momx to [-MAXMOVE, MAXMOVE]; clamp mo.momy likewise
-    xmove := mo.momx; ymove := mo.momy
-
-    do:
-        if xmove > MAXMOVE/2 || ymove > MAXMOVE/2:      // NOTE: positive values only
-            ptryx := mo.x + xmove/2                     // C division, truncates toward 0
-            ptryy := mo.y + ymove/2
-            xmove := xmove >> 1                         // arithmetic shift (floor)
-            ymove := ymove >> 1
-        else:
-            ptryx := mo.x + xmove
-            ptryy := mo.y + ymove
-            xmove := ymove := 0
-
-        if !P_TryMove(mo, ptryx, ptryy):
-            if mo.player:
-                P_SlideMove(mo)
-            else if mo.flags & MF_MISSILE:
-                if ceilingline != NULL && ceilingline.backsector != NULL
-                   && ceilingline.backsector.ceilingpic == skyflatnum:
-                    P_RemoveMobj(mo)                    // sky hack: vanish silently
-                    return
-                P_ExplodeMissile(mo)
-            else:
-                mo.momx := mo.momy := 0
-    while xmove != 0 || ymove != 0
-
-    // friction
-    if player && (player.cheats & CF_NOMOMENTUM):
-        mo.momx := mo.momy := 0; return
-    if mo.flags & (MF_MISSILE | MF_SKULLFLY): return
-    if mo.z > mo.floorz: return                         // airborne: no friction
-    if mo.flags & MF_CORPSE:
-        if mo.momx > FRACUNIT/4 || mo.momx < -FRACUNIT/4
-           || mo.momy > FRACUNIT/4 || mo.momy < -FRACUNIT/4:
-            if mo.floorz != mo.subsector.sector.floorheight: return
-    if mo.momx > -STOPSPEED && mo.momx < STOPSPEED
-       && mo.momy > -STOPSPEED && mo.momy < STOPSPEED
-       && (player == NULL || (player.cmd.forwardmove == 0 && player.cmd.sidemove == 0)):
-        if player && (unsigned)(stateindex(player.mo.state) - S_PLAY_RUN1) < 4:
-            P_SetMobjState(player.mo, S_PLAY)
-        mo.momx := 0; mo.momy := 0
-    else:
-        mo.momx := FixedMul(mo.momx, FRICTION)
-        mo.momy := FixedMul(mo.momy, FRICTION)
-```
-
-Notes:
-- `ceilingline` is the global set by the last `P_CheckPosition` (ch 05).
-- The split loop runs at most twice (after one halving the value is ≤ 15 units).
-- After `P_SlideMove` or after a missile explodes, the loop **continues** with the
-  remaining local `xmove/ymove` (from before the slide/explosion). An exploded missile
-  (no longer `MF_MISSILE`) thus attempts its second half-step; if that fails it takes the
-  `else` branch.
-- The walking-frame check uses `player.mo`, which for a voodoo doll is the real player body.
-
-## P_ZMovement
-
-```
-P_ZMovement(mo):
-    // smooth step-up for the view
-    if mo.player && mo.z < mo.floorz:
-        mo.player.viewheight -= mo.floorz - mo.z
-        mo.player.deltaviewheight := (VIEWHEIGHT - mo.player.viewheight) >> 3
-
-    mo.z := mo.z + mo.momz
-
-    if (mo.flags & MF_FLOAT) && mo.target != NULL:
-        if !(mo.flags & MF_SKULLFLY) && !(mo.flags & MF_INFLOAT):
-            dist  := P_AproxDistance(mo.x - mo.target.x, mo.y - mo.target.y)
-            delta := (mo.target.z + (mo.height >> 1)) - mo.z   // NOTE: mo's height, not target's
-            if delta < 0 && dist < -(delta*3): mo.z -= FLOATSPEED
-            else if delta > 0 && dist < delta*3: mo.z += FLOATSPEED
-
-    if mo.z <= mo.floorz:                                  // hit floor
-        if (mo.flags & MF_SKULLFLY) && gameversion >= exe_ultimate: mo.momz := -mo.momz   // bounce (ch16 §16.5.1)
-        if mo.momz < 0:
-            if mo.player && mo.momz < -GRAVITY*8:
-                mo.player.deltaviewheight := mo.momz >> 3
-                S_StartSound(mo, sfx_oof)
-            mo.momz := 0
-        mo.z := mo.floorz
-        if (mo.flags & MF_SKULLFLY) && gameversion < exe_ultimate: mo.momz := -mo.momz    // v1.2-v1.9, Hacx: negate AFTER landing (ch16 §16.5.1)
-        if (mo.flags & MF_MISSILE) && !(mo.flags & MF_NOCLIP):
-            P_ExplodeMissile(mo); return
-    else if !(mo.flags & MF_NOGRAVITY):
-        if mo.momz == 0: mo.momz := -GRAVITY*2              // first tic of a fall
-        else:            mo.momz := mo.momz - GRAVITY
-
-    if mo.z + mo.height > mo.ceilingz:                     // hit ceiling
-        if mo.momz > 0: mo.momz := 0
-        mo.z := mo.ceilingz - mo.height
-        if mo.flags & MF_SKULLFLY: mo.momz := -mo.momz     // momz already 0 if it was rising
-        if (mo.flags & MF_MISSILE) && !(mo.flags & MF_NOCLIP):
-            P_ExplodeMissile(mo); return
-```
-
-- Gravity is applied after the move, and only when not on/below the floor this tic.
-- Missiles explode on floors and ceilings with **no sky check** (only `P_XYMovement` has the
-  sky hack). Missiles hitting a sky ceiling from below explode.
-- `mo.momz` of a player landing is used for the squat; sound is `sfx_oof`.
-
-## P_NightmareRespawn
-
-```
-P_NightmareRespawn(mobj):
-    x := mobj.spawnpoint.x << FRACBITS; y := mobj.spawnpoint.y << FRACBITS
-    if !P_CheckPosition(mobj, x, y): return     // uses the corpse's flags/radius; sets tm* globals
-    mo := P_SpawnMobj(mobj.x, mobj.y, mobj.subsector.sector.floorheight, MT_TFOG)   [RNG in spawn]
-    S_StartSound(mo, sfx_telept)
-    ss := R_PointInSubsector(x, y)
-    mo := P_SpawnMobj(x, y, ss.sector.floorheight, MT_TFOG)                         [RNG in spawn]
-    S_StartSound(mo, sfx_telept)
-    z := (mobj.info.flags & MF_SPAWNCEILING) ? ONCEILINGZ : ONFLOORZ
-    mo := P_SpawnMobj(x, y, z, mobj.type)                                           [RNG in spawn]
-    mo.spawnpoint := mobj.spawnpoint
-    mo.angle := ANG45 * (mthing.angle / 45)          // C int division, see P_SpawnMapThing
-    if mthing.options & MTF_AMBUSH: mo.flags |= MF_AMBUSH
-    mo.reactiontime := 18
-    P_RemoveMobj(mobj)
-```
-
-No tic randomisation, `totalkills` is not incremented. The respawned monster is appended
-to the thinker list and runs this same tic.
-
-## P_SpawnMobj
-
-```
-P_SpawnMobj(x, y, z, type) -> mobj:
-    mobj := new zeroed mobj_t            // every field 0 / NULL
-    info := &mobjinfo[type]
-    mobj.type := type; mobj.info := info
-    mobj.x := x; mobj.y := y
-    mobj.radius := info.radius; mobj.height := info.height
-    mobj.flags := info.flags
-    mobj.health := info.spawnhealth
-    if gameskill != sk_nightmare: mobj.reactiontime := info.reactiontime   // else stays 0
-    mobj.lastlook := P_Random() % MAXPLAYERS                                [RNG]
-    st := &states[info.spawnstate]       // set directly: the action is NOT called
-    mobj.state := st; mobj.tics := st.tics; mobj.sprite := st.sprite; mobj.frame := st.frame
-    P_SetThingPosition(mobj)             // sets subsector, sector & block links (ch 05)
-    mobj.floorz := mobj.subsector.sector.floorheight
-    mobj.ceilingz := mobj.subsector.sector.ceilingheight
-    if z == ONFLOORZ:        mobj.z := mobj.floorz
-    else if z == ONCEILINGZ: mobj.z := mobj.ceilingz - mobj.info.height
-    else:                    mobj.z := z
-    mobj.thinker.function := P_MobjThinker
-    P_AddThinker(&mobj.thinker)
-    return mobj
-```
-
-**Every** `P_SpawnMobj` consumes exactly one `P_Random()` — fog, puffs, blood, missiles,
-dropped items, players. `floorz/ceilingz` come from the containing sector only (not from
-nearby lines) until the first position check. `spawnpoint` is zeroed unless the caller
-sets it.
-
-## P_RemoveMobj and the item respawn queue
-
-```
-itemrespawnque[ITEMQUESIZE] : mapthing_t;  itemrespawntime[ITEMQUESIZE] : int
-iquehead, iquetail : int                  // reset to 0 in P_SetupLevel (after P_LoadThings)
-
-P_RemoveMobj(mobj):
-    if (mobj.flags & MF_SPECIAL) && !(mobj.flags & MF_DROPPED)
-       && mobj.type != MT_INV && mobj.type != MT_INS:
-        itemrespawnque[iquehead] := mobj.spawnpoint
-        itemrespawntime[iquehead] := leveltime
-        iquehead := (iquehead + 1) & (ITEMQUESIZE-1)
-        if iquehead == iquetail:                       // full: drop the oldest
-            iquetail := (iquetail + 1) & (ITEMQUESIZE-1)
-    P_UnsetThingPosition(mobj)
-    S_StopSound(mobj)
-    P_RemoveThinker(&mobj.thinker)                     // function := -1
-```
-
-The queue is filled in every game mode but only consumed in `deathmatch == 2`.
-`P_RemoveMobj` must not be called twice for the same mobj (the original would corrupt the
-sector/block lists; no standard path does so).
-
-### P_RespawnSpecials
-
-```
-P_RespawnSpecials():
-    if deathmatch != 2: return
-    if iquehead == iquetail: return
-    if leveltime - itemrespawntime[iquetail] < 30*35: return
-    mthing := &itemrespawnque[iquetail]
-    x := mthing.x << FRACBITS; y := mthing.y << FRACBITS
-    ss := R_PointInSubsector(x, y)
-    mo := P_SpawnMobj(x, y, ss.sector.floorheight, MT_IFOG)                 [RNG in spawn]
-    S_StartSound(mo, sfx_itmbk)
-    i := first index in 0..NUMMOBJTYPES-1 with mobjinfo[i].doomednum == mthing.type
-         (if none, i = NUMMOBJTYPES — out of range in the original; see Quirks)
-    z := (mobjinfo[i].flags & MF_SPAWNCEILING) ? ONCEILINGZ : ONFLOORZ
-    mo := P_SpawnMobj(x, y, z, i)                                           [RNG in spawn]
-    mo.spawnpoint := *mthing
-    mo.angle := ANG45 * (mthing.angle / 45)
-    iquetail := (iquetail + 1) & (ITEMQUESIZE-1)
-```
-
-At most one item per tic. No tic randomisation, no `MTF_AMBUSH`, no `totalitems` change.
-The new item's thinker first runs next tic (it is spawned after `P_RunThinkers`).
-
----
-
-## Level spawning of map things
-
-### P_LoadThings (p_setup.c)
-
-Reads the THINGS lump as 10-byte records (`x, y, angle, type, options`, all little-endian
-`int16`) in lump order. For each record:
-
-```
-spawn := true
-if gamemode != commercial:
-    if type in {68, 64, 88, 89, 69, 67, 71, 65, 66, 84}: spawn := false   // Doom II only types
-if !spawn: break                 // NOTE: break, not continue — see Quirks
-P_SpawnMapThing(mt)
-```
-
-Order of level setup relevant here (`P_SetupLevel`): … `P_GroupLines`; `bodyqueslot := 0`;
-`deathmatch_p := deathmatchstarts`; `P_LoadThings`; if `deathmatch`: for each `i` in
-0..3 with `playeringame[i]`: `players[i].mo := NULL; G_DeathMatchSpawnPlayer(i)`;
-`iquehead := iquetail := 0`; `P_SpawnSpecials()` (ch 08). `leveltime := 0` and
-`P_InitThinkers()` happen earlier in `P_SetupLevel`.
-
-### P_SpawnMapThing
-
-```
-P_SpawnMapThing(mthing):
-    if mthing.type == 11:                           // deathmatch start
-        if deathmatch_p < &deathmatchstarts[10]: *deathmatch_p++ := *mthing
-        return
-    if mthing.type <= 4:                            // player starts 1..4 (no skill check)
-        playerstarts[mthing.type-1] := *mthing
-        if !deathmatch: P_SpawnPlayer(mthing)
-        return
-    if !netgame && (mthing.options & 16): return     // multiplayer-only thing
-    bit := (gameskill == sk_baby) ? 1 : (gameskill == sk_nightmare) ? 4 : 1 << (gameskill-1)
-           // baby,easy→1 (MTF_EASY); medium→2; hard,nightmare→4
-    if !(mthing.options & bit): return
-    i := first index with mobjinfo[i].doomednum == mthing.type
-    if none: fatal error "P_SpawnMapThing: Unknown type %i at (%i, %i)"
-    if deathmatch && (mobjinfo[i].flags & MF_NOTDMATCH): return
-    if nomonsters && (i == MT_SKULL || (mobjinfo[i].flags & MF_COUNTKILL)): return
-    x := mthing.x << FRACBITS; y := mthing.y << FRACBITS
-    z := (mobjinfo[i].flags & MF_SPAWNCEILING) ? ONCEILINGZ : ONFLOORZ
-    mobj := P_SpawnMobj(x, y, z, i)                                         [RNG in spawn]
-    mobj.spawnpoint := *mthing
-    if mobj.tics > 0: mobj.tics := 1 + (P_Random() % mobj.tics)             [RNG]
-    if mobj.flags & MF_COUNTKILL: totalkills++
-    if mobj.flags & MF_COUNTITEM: totalitems++
-    mobj.angle := ANG45 * (mthing.angle / 45)
-    if mthing.options & MTF_AMBUSH: mobj.flags |= MF_AMBUSH
-```
-
-- `mthing.angle / 45` is C integer division (truncation toward zero) of a signed 16-bit
-  value; the product `ANG45 * n` is computed in 32-bit unsigned arithmetic and wraps
-  (e.g. angle −90 → n = −2 → `0xC0000000`).
-- The tic randomisation `[RNG]` only happens for things whose spawn state has `tics > 0`
-  (states with `tics == -1` consume nothing extra).
-- Option bits above 16 are ignored. `doomednum` values are in `mobjinfo.json`; types with
-  doomednum −1 can never be placed.
-
-### P_SpawnPlayer
-
-```
-P_SpawnPlayer(mthing):
-    pn := mthing.type - 1
-    if !playeringame[pn]: return
-    p := &players[pn]
-    if p.playerstate == PST_REBORN: G_PlayerReborn(pn)
-    mobj := P_SpawnMobj(mthing.x << FRACBITS, mthing.y << FRACBITS, ONFLOORZ, MT_PLAYER)  [RNG]
-    if mthing.type > 1: mobj.flags |= (mthing.type - 1) << MF_TRANSSHIFT
-    mobj.angle := ANG45 * (mthing.angle / 45)
-    mobj.player := p
-    mobj.health := p.health
-    p.mo := mobj
-    p.playerstate := PST_LIVE
-    p.refire := 0; p.message := NULL; p.damagecount := 0; p.bonuscount := 0
-    p.extralight := 0; p.fixedcolormap := 0
-    p.viewheight := VIEWHEIGHT
-    P_SetupPsprites(p)         // ch 07: clears psprites, pendingweapon := readyweapon, P_BringUpWeapon
-    if deathmatch: for i in 0..NUMCARDS-1: p.cards[i] := true
-    if pn == consoleplayer: ST_Start(); HU_Start()
-```
-
-Note that `viewz` and `deltaviewheight` are not reset here.
-
-### G_PlayerReborn (g_game.c)
-
-```
-save frags[4], killcount, itemcount, secretcount
-zero the whole player_t
-restore the saved fields
-p.usedown := p.attackdown := true      // no action on the first tic
-p.playerstate := PST_LIVE
-p.health := MAXHEALTH (100)
-p.readyweapon := p.pendingweapon := wp_pistol
-p.weaponowned[wp_fist] := p.weaponowned[wp_pistol] := true
-p.ammo[am_clip] := 50
-p.maxammo[i] := maxammo[i] for all i      // {200, 50, 300, 50}, ch 07
-```
-
-### Deathmatch and coop respawn helpers (g_game.c)
-
-```
-G_CheckSpot(playernum, mthing) -> bool:
-    if players[playernum].mo == NULL:           // first spawn of the level
-        for i in 0..playernum-1:
-            if players[i].mo.x == mthing.x << FRACBITS && players[i].mo.y == mthing.y << FRACBITS:
-                return false
-        return true                              // no fog, no RNG
-    x := mthing.x << FRACBITS; y := mthing.y << FRACBITS
-    if !P_CheckPosition(players[playernum].mo, x, y): return false
-    if bodyqueslot >= BODYQUESIZE: P_RemoveMobj(bodyque[bodyqueslot % BODYQUESIZE])
-    bodyque[bodyqueslot % BODYQUESIZE] := players[playernum].mo
-    bodyqueslot++
-    ss := R_PointInSubsector(x, y)
-    an := (ANG45 * (mthing.angle/45)) >> ANGLETOFINESHIFT
-    mo := P_SpawnMobj(x + 20*finecosine[an], y + 20*finesine[an], ss.sector.floorheight, MT_TFOG)  [RNG]
-    if players[consoleplayer].viewz != 1: S_StartSound(mo, sfx_telept)
-    return true
-
-G_DeathMatchSpawnPlayer(playernum):
-    selections := deathmatch_p - deathmatchstarts
-    if selections < 4: fatal "Only %i deathmatch spots, 4 required"
-    repeat 20 times:
-        i := P_Random() % selections                                        [RNG]
-        if G_CheckSpot(playernum, &deathmatchstarts[i]):
-            deathmatchstarts[i].type := playernum + 1
-            P_SpawnPlayer(&deathmatchstarts[i]); return
-    P_SpawnPlayer(&playerstarts[playernum])
-```
-
-`G_DoReborn` (respawn after death in netgames, ch 01) clears `players[pn].mo.player`
-(turning the corpse into an ordinary mobj), then in deathmatch calls
-`G_DeathMatchSpawnPlayer`; otherwise tries `G_CheckSpot` at the own start, then at each
-other start `i = 0..3` (temporarily setting `playerstarts[i].type := pn+1`, restoring
-`i+1` afterwards), and finally spawns at the own start regardless. In single player death
-reloads the level (`ga_loadlevel`). Note: the `P_CheckPosition` inside `G_CheckSpot` uses
-the old corpse as `tmthing` (its flags/radius).
-
----
-
-## Game spawn helpers
-
-### P_SpawnPuff
-
-```
-P_SpawnPuff(x, y, z):
-    z := z + ((P_Random() - P_Random()) << 10)          [RNG][RNG]  (left operand first)
-    th := P_SpawnMobj(x, y, z, MT_PUFF)                 [RNG]
-    th.momz := FRACUNIT
-    th.tics := th.tics - (P_Random() & 3)               [RNG]
-    if th.tics < 1: th.tics := 1
-    if attackrange == MELEERANGE: P_SetMobjState(th, S_PUFF3)   // punches: no spark
-```
-
-`attackrange` is the global from the last `P_AimLineAttack`/`P_LineAttack` (ch 05).
-
-**Evaluation order of `P_Random() - P_Random()`.** C leaves it unspecified; the original
-binaries evaluate the **left** call first (`r1 := P_Random(); r2 := P_Random(); r1 - r2`).
-Use this everywhere the pattern appears.
-
-### P_SpawnBlood
-
-```
-P_SpawnBlood(x, y, z, damage):
-    z := z + ((P_Random() - P_Random()) << 10)          [RNG][RNG]
-    th := P_SpawnMobj(x, y, z, MT_BLOOD)                [RNG]
-    th.momz := FRACUNIT*2
-    th.tics := th.tics - (P_Random() & 3)               [RNG]
-    if th.tics < 1: th.tics := 1
-    if 9 <= damage <= 12: P_SetMobjState(th, S_BLOOD2)
-    else if damage < 9:   P_SetMobjState(th, S_BLOOD3)
-```
-
-### P_CheckMissileSpawn
-
-```
-P_CheckMissileSpawn(th):
-    th.tics := th.tics - (P_Random() & 3)               [RNG]
-    if th.tics < 1: th.tics := 1
-    th.x += th.momx >> 1; th.y += th.momy >> 1; th.z += th.momz >> 1   // moved WITHOUT relinking
-    if !P_TryMove(th, th.x, th.y): P_ExplodeMissile(th)                [RNG on explode]
-```
-
-The position is changed directly and then `P_TryMove` to the same point does the
-relinking. (Standard missiles are `MF_NOBLOCKMAP`, so the blockmap unlink—which
-recomputes the cell from the *new* x,y—cannot go wrong; implement literally anyway.) The
-explosion here has **no sky hack**.
-
-### P_SpawnMissile (monsters)
-
-```
-P_SpawnMissile(source, dest, type) -> mobj:
-    th := P_SpawnMobj(source.x, source.y, source.z + 32*FRACUNIT, type)  [RNG]
-    if th.info.seesound: S_StartSound(th, seesound)
-    th.target := source
-    an := R_PointToAngle2(source.x, source.y, dest.x, dest.y)
-    if dest.flags & MF_SHADOW: an += (P_Random() - P_Random()) << 20      [RNG][RNG]
-    th.angle := an
-    th.momx := FixedMul(th.info.speed, finecosine[an >> 19])
-    th.momy := FixedMul(th.info.speed, finesine[an >> 19])
-    dist := P_AproxDistance(dest.x - source.x, dest.y - source.y) / th.info.speed   // int division
-    if dist < 1: dist := 1
-    th.momz := (dest.z - source.z) / dist                                 // int division
-    P_CheckMissileSpawn(th)                                               [RNG …]
-    return th
-```
-
-(`<< 20` of a negative difference: compute in 32-bit and add to the unsigned angle with wrap.)
-
-### P_SpawnPlayerMissile (with autoaim)
-
-```
-P_SpawnPlayerMissile(source, type):
-    an := source.angle
-    slope := P_AimLineAttack(source, an, 16*64*FRACUNIT)
-    if linetarget == NULL:
-        an := an + (1 << 26)
-        slope := P_AimLineAttack(source, an, 16*64*FRACUNIT)
-        if linetarget == NULL:
-            an := an - (2 << 26)
-            slope := P_AimLineAttack(source, an, 16*64*FRACUNIT)
-        if linetarget == NULL:
-            an := source.angle
-            slope := 0
-    th := P_SpawnMobj(source.x, source.y, source.z + 32*FRACUNIT, type)  [RNG]
-    if th.info.seesound: S_StartSound(th, seesound)
-    th.target := source
-    th.angle := an
-    th.momx := FixedMul(th.info.speed, finecosine[an >> 19])
-    th.momy := FixedMul(th.info.speed, finesine[an >> 19])
-    th.momz := FixedMul(th.info.speed, slope)
-    P_CheckMissileSpawn(th)                                               [RNG …]
-```
-
-Aiming is done first (no RNG), with range 1024 units; the missile flies at the side angle
-(±`1<<26` ≈ 5.6°) if that is where a target was found. Horizontal speed is not reduced
-for vertical slope. The aim origin is `z + height/2 + 8` (ch 05) while the missile
-spawns at `z + 32`.
-
----
-
-## Players
-
-### player_t (`d_player.h`)
-
-| Field | Meaning |
+# 04 — Objects and the player's movement
+
+How objects appear, change their state, move, fall, and disappear, and how a player's command moves the player. Types are in
+`../data/things.json`, states in `../data/states.json`, flags in `../data/flags.json`.
+
+What a move touches, how an object slides, aims and shoots is in chapter 05, monster behavior in 06, weapons, items and damage in
+07, floors and special lines in 08.
+
+## 1. One tic of a level
+
+### 1.1 Order
+
+Each tic of a level does this, in order:
+
+1. Every player in the game is handled (§9), from player 0 to player 3.
+2. Every object and every mover takes its turn, in order of creation. An object's turn is §4, a mover's is in chapter 08.
+3. Moving textures, scrolling walls, the level timer and switches that return are handled (chapter 08).
+4. One item may come back (§8.2).
+5. The level clock goes up by 1.
+
+So during the first tic of a level the level clock is 0, and every rule sees the value from before step 5.
+
+Nothing of this happens, and the level clock stands still,
+
+- while the game is paused, or
+- while a menu is open in a single-player game that isn't the playback of a recording, if at least one tic of this level has
+  already run.
+
+The second rule recognizes "no tic has run yet" by the local player's eye height in the level being exactly raw 1. Loading a level
+sets it to that value. If the local player's starting values are set while the level is loaded (§7.4), it becomes 0 again. So with
+the menu open, the first tic of a level runs only if the local player came alive from the previous level.
+
+### 1.2 Turns
+
+- **Created** during step 1 or 2: the new object or mover comes last in the order and still takes its first turn in the same tic.
+  That holds for missiles, puffs, blood, fog, monsters, and a door or floor that starts to move.
+- **Created** during step 3 or 4: its first turn is in the next tic.
+- **Removed**: from that moment it takes no turn. It isn't found by any rule that looks through all objects, and it isn't drawn.
+  If it removes itself during its turn, the rest of the turn is dropped where §4 says so.
+- **Paused** lifts and ceilings (chapter 08) take no turn, but keep their place in the order.
+
+### 1.3 References to removed objects
+
+An object may be someone's target, second target, attacker, or the object a sector heard, after it was removed. The reference
+stays and is not "none". Rules that read it see the values it had when it was removed: position, health, flags, type. Only the
+state check reports it as −1 (chapter 14). For saved games see chapter 12.
+
+## 2. States
+
+When a rule says that an object **enters a state**:
+
+1. If it is state 0, the object is removed (§3.2) and nothing more happens.
+2. The object takes the state, its duration as remaining duration, its sprite, and its picture with the full-brightness mark.
+3. The state's action runs, if it has one. It can do anything: make draws, create objects, remove this object, or make it enter
+   another state.
+4. If the object's remaining duration is now 0, the object enters the next state, and this begins again at step 1. Otherwise it is
+   done.
+
+Two details of step 4:
+
+- The remaining duration is read after the action, so it counts if the action changed it.
+- "Next state" is the one listed for the state of step 2, also if the action has put the object into another state in between. It
+  doesn't matter either if the action has removed the object.
+
+So several states of duration 0 pass at one go, each with its action. An endless chain of them is a fatal error after a million
+states.
+
+The weapon pictures follow a similar rule with a difference (chapter 07).
+
+## 3. Creating and removing
+
+### 3.1 Creating an object
+
+Creating needs a type, x and y, and a height, which is either a number, "on the floor" or "at the ceiling". In order:
+
+1. Radius, height, flags and health come from the type.
+2. The reaction time comes from the type, except on nightmare skill, where it is 0.
+3. Make one draw. Its remainder by 4 is the next player.
+4. The object takes the first state of its type with full duration, sprite and picture. The action of that state **doesn't** run.
+5. It is placed in its sector and block (chapter 05). Floor below and ceiling above are the floor and ceiling height of the sector
+   that contains the point. Nearby lines don't count until the first position check.
+6. Its z is the floor below, or the ceiling above minus the height of its type, or the given number.
+
+Everything else is 0 or none: angle, momentum, target, second target, loyalty, step count, walking direction, player, and the map
+entry that it remembers (§5.2). **Every creation makes exactly this one draw**, whatever the type.
+
+### 3.2 Removing an object
+
+1. If it has the flag pickup and not the flag dropped, and it is neither an invulnerability nor a partial invisibility, its map
+   entry and the current level clock join the list of items to come back (§8.2). This happens in every kind of game.
+2. It leaves its sector and block.
+3. A sound that it is playing stops.
+4. From now on §1.2 and §1.3 apply.
+
+## 4. An object's turn
+
+In order:
+
+1. **Sideways movement** (§4.1), if its x or y momentum isn't 0 or if it is charging. If that removed it, the turn ends.
+2. **Vertical movement** (§4.2), if its z differs from its floor below or its z momentum isn't 0. If that removed it, the turn
+   ends.
+3. **Animation.** If its remaining duration isn't −1, it goes down by 1. If it is now exactly 0, the object enters its next state
+   (§2).
+4. **Coming back to life.** Only if its remaining duration was −1 in step 3: the rule of §8.1.
+
+### 4.1 Sideways movement
+
+**The end of a charge.** If both x and y momentum are 0 (so it must be charging): clear charging, set all momentum to 0 and let it
+enter the first state of its type. The sideways movement ends here.
+
+**The steps.** Limit x momentum and y momentum each to the range −30 to +30 units. The stored momentum changes. The resulting
+movement is done in one step or in two:
+
+- If the x movement or the y movement is **greater than +15 units**, the first step goes half the way on both axes, divided by 2
+  and cut off toward zero. A second step follows with the movement halved and rounded down.
+- Otherwise one step goes the whole way.
+
+Only positive values count for this choice. An original mistake that must be kept: an object that moves fast to the west and
+south, without moving fast to the east or north, makes one step of up to 30 units and passes more easily through thin things.
+
+Each step tries to move the object from where it is now, under the movement rules of chapter 05. If that fails:
+
+| Object | Effect |
 |---|---|
-| `mo` | the player's body mobj |
-| `playerstate` | `PST_LIVE=0`, `PST_DEAD=1`, `PST_REBORN=2` |
-| `cmd` | this tic's ticcmd (`forwardmove` int8, `sidemove` int8, `angleturn` int16, `consistancy` int16, `chatchar` uint8, `buttons` uint8) |
-| `viewz` | eye z (render, plus pause/first-tic marker) |
-| `viewheight` | eye height above `mo.z` |
-| `deltaviewheight` | squat/recover speed |
-| `bob` | bob amplitude |
-| `health` | carried between levels; `mo.health` used during a level |
-| `armorpoints`, `armortype` (0..2) | |
-| `powers[6]` | tic counters (strength: counts up from 1) |
-| `cards[6]` | bool |
-| `backpack` | bool |
-| `frags[4]` | |
-| `readyweapon`, `pendingweapon` | `pendingweapon == wp_nochange` when not changing |
-| `weaponowned[9]`, `ammo[4]`, `maxammo[4]` | |
-| `attackdown`, `usedown` | button held last tic |
-| `cheats` | `CF_NOCLIP=1`, `CF_GODMODE=2`, `CF_NOMOMENTUM=4` |
-| `refire` | consecutive refires |
-| `killcount`, `itemcount`, `secretcount` | |
-| `message` | HUD message pointer |
-| `damagecount`, `bonuscount` | palette flash counters |
-| `attacker` | last damage source (NULL for sector damage) |
-| `extralight` | gun flash light |
-| `fixedcolormap` | 0, 1 (infrared) or 32 (invulnerability) |
-| `colormap` | 0..3 skin colour (not used by game logic) |
-| `psprites[2]` | weapon and flash overlay states (ch 07) |
-| `didsecret` | |
+| has a player (also an extra body, §9.8) | it slides along the wall (chapter 05) |
+| missile, and the attempt met a sky wall | it is removed without sound or explosion. Its turn ends |
+| other missile | it explodes (§6.1) |
+| anything else | x and y momentum become 0 |
 
-Button bits (`d_event.h`): `BT_ATTACK=1`, `BT_USE=2`, `BT_CHANGE=4`,
-`BT_WEAPONMASK=0x38`, `BT_WEAPONSHIFT=3`, `BT_SPECIAL=128` (`BT_SPECIALMASK=3`,
-`BTS_PAUSE=1`, `BTS_SAVEGAME=2`, `BTS_SAVEMASK=0x1C`, `BTS_SAVESHIFT=2`).
+**Sky wall:** among the lines that this attempt touched, take the last one that lowered the ceiling limit of the attempt (chapter
+05). The attempt met a sky wall if there is such a line and the sector on its **back** has the sky as its ceiling. If a thing or a
+one-sided wall ended the attempt first, only the lines touched before that count.
 
-`onground` is a single **global** boolean in `p_user.c`, shared by all players.
+The second step is tried in any case. Its length was fixed at the start, so nothing that happens in the first step changes it: not
+a slide, an explosion, a hit, or a teleport. An exploded missile is no longer a missile, so if its second step fails, the last row
+applies.
 
-### P_Thrust
+**Slowing down.** After the steps, the first row that fits decides:
 
-```
-P_Thrust(player, angle, move):
-    a := angle >> ANGLETOFINESHIFT
-    player.mo.momx += FixedMul(move, finecosine[a])
-    player.mo.momy += FixedMul(move, finesine[a])
-```
+| Case | Effect on x and y momentum |
+|---|---|
+| has a player with the "no momentum" cheat | both become 0 |
+| missile or charging | unchanged |
+| z is above its floor below | unchanged |
+| corpse, with x or y momentum above +¼ unit or below −¼ unit, whose floor below differs from the floor height of the sector of its center | unchanged: it slides off the ledge |
+| both between −1/16 and +1/16 unit (raw 4096, limits excluded), and it has no player, or the player's command has forward 0 and sideways 0 | both become 0. Before that, if it has a player whose **body** is in state 150, 151, 152 or 153 (`player chase 1` to `4`), the body enters state 149 (`player`) |
+| anything else | each is multiplied by raw `0xE800` (0.90625), with fixed-point multiplication |
 
-### P_PlayerThink
+Flags, height and floor below are those after the steps. Whether it has a player is the same as at the start.
 
-```
-P_PlayerThink(player):
-    if player.cheats & CF_NOCLIP: player.mo.flags |= MF_NOCLIP
-    else:                         player.mo.flags &= ~MF_NOCLIP
-    cmd := &player.cmd                                   // modified in place
-    if player.mo.flags & MF_JUSTATTACKED:                // chainsaw lunge
-        cmd.angleturn := 0
-        cmd.forwardmove := 0xC800/512                    // = 100
-        cmd.sidemove := 0
-        player.mo.flags &= ~MF_JUSTATTACKED
-    if player.playerstate == PST_DEAD:
-        P_DeathThink(player); return
-    if player.mo.reactiontime: player.mo.reactiontime -= 1    // frozen after teleport
-    else: P_MovePlayer(player)
-    P_CalcHeight(player)                                 // uses global onground (possibly stale)
-    if player.mo.subsector.sector.special: P_PlayerInSpecialSector(player)   // ch 08
-    if cmd.buttons & BT_SPECIAL: cmd.buttons := 0
-    if cmd.buttons & BT_CHANGE:
-        newweapon := (cmd.buttons & BT_WEAPONMASK) >> BT_WEAPONSHIFT
-        if newweapon == wp_fist && player.weaponowned[wp_chainsaw]
-           && !(player.readyweapon == wp_chainsaw && player.powers[pw_strength]):
-            newweapon := wp_chainsaw
-        if gamemode == commercial && newweapon == wp_shotgun
-           && player.weaponowned[wp_supershotgun] && player.readyweapon != wp_supershotgun:
-            newweapon := wp_supershotgun
-        if player.weaponowned[newweapon] && newweapon != player.readyweapon:
-            if (newweapon != wp_plasma && newweapon != wp_bfg) || gamemode != shareware:
-                player.pendingweapon := newweapon
-    if cmd.buttons & BT_USE:
-        if !player.usedown: P_UseLines(player); player.usedown := true     // ch 05
-    else: player.usedown := false
-    P_MovePsprites(player)                                                  // ch 07
-    // power-up counters
-    if player.powers[pw_strength]: player.powers[pw_strength] += 1         // counts up
-    if player.powers[pw_invulnerability]: player.powers[pw_invulnerability] -= 1
-    if player.powers[pw_invisibility]:
-        player.powers[pw_invisibility] -= 1
-        if player.powers[pw_invisibility] == 0: player.mo.flags &= ~MF_SHADOW
-    if player.powers[pw_infrared]: player.powers[pw_infrared] -= 1
-    if player.powers[pw_ironfeet]: player.powers[pw_ironfeet] -= 1
-    // pw_allmap is never decremented
-    if player.damagecount: player.damagecount -= 1
-    if player.bonuscount: player.bonuscount -= 1
-    // colormap
-    if player.powers[pw_invulnerability]:
-        player.fixedcolormap := (powers[pw_invulnerability] > 4*32 || (powers[pw_invulnerability] & 8))
-                                ? INVERSECOLORMAP : 0
-    else if player.powers[pw_infrared]:
-        player.fixedcolormap := (powers[pw_infrared] > 4*32 || (powers[pw_infrared] & 8)) ? 1 : 0
-    else: player.fixedcolormap := 0
-```
+### 4.2 Vertical movement
 
-The weapon change is only *requested* here; the actual switch happens when the weapon
-psprite reaches `A_WeaponReady`/`A_Lower` (ch 07). No ammo check is made here.
-`BT_SPECIAL` commands still move the player (the buttons are cleared only after movement).
+1. **Steps up.** If it has a player and its z is less than its floor below: the player's eye height above the feet goes down by
+   the difference. Then the player's change of eye height is set to (41 units − that new eye height above the feet) ÷ 8, rounded
+   down.
+2. Its z momentum is added to z.
+3. **Floating.** If it floats and has a target, and is neither charging nor adjusting height: let *gap* be the target's z + half
+   of its **own** height (rounded down) − its own z. If the gap is negative and the distance to the target is less than −3 × gap,
+   z goes down 4 units. If the gap is positive and the distance is less than 3 × gap, z goes up 4 units. That it uses its own
+   height is an original mistake that must be kept.
+4. **On or below the floor.** If z is now at most its floor below:
+   1. Ultimate Doom and later versions (chapter 16): if it is charging, its z momentum changes sign.
+   2. If the z momentum is negative: when it has a player and the momentum is below −8 units, the player's change of eye height
+      becomes the momentum ÷ 8, rounded down, and the object plays `oof`. In any case the z momentum becomes 0.
+   3. Its z becomes its floor below.
+   4. Versions before Ultimate Doom, with Doom II v1.9: if it is charging, its z momentum changes sign.
+   5. If it is a missile and doesn't have the flag no clipping, it explodes (§6.1), and the vertical movement ends.
+5. **In the air.** Otherwise, unless it has the flag no gravity: if its z momentum is 0 it becomes −2 units, else it goes down by
+   1 unit.
+6. **At the ceiling.** If z + its height is now greater than its ceiling above:
+   1. If the z momentum is positive it becomes 0.
+   2. Its z becomes the ceiling above minus its height, also if that is below the floor.
+   3. If it is charging, its z momentum changes sign.
+   4. If it is a missile and doesn't have the flag no clipping, it explodes.
 
-### P_MovePlayer
+What this means for a charging lost soul:
 
-```
-P_MovePlayer(player):
-    cmd := &player.cmd
-    player.mo.angle += cmd.angleturn << 16               // int16 sign-extended, then wraps
-    onground := (player.mo.z <= player.mo.floorz)
-    if cmd.forwardmove && onground: P_Thrust(player, player.mo.angle, cmd.forwardmove * 2048)
-    if cmd.sidemove && onground:    P_Thrust(player, player.mo.angle - ANG90, cmd.sidemove * 2048)
-    if (cmd.forwardmove || cmd.sidemove) && player.mo.state == &states[S_PLAY]:
-        P_SetMobjState(player.mo, S_PLAY_RUN1)
-```
+| | Falling onto the floor | Rising while on or below the floor, because the floor rose |
+|---|---|---|
+| Ultimate Doom and later | bounces up at the same speed | momentum becomes 0 |
+| Doom II v1.9 and earlier | momentum becomes 0 | momentum turns downward, an original mistake that must be kept |
 
-Thrust uses the already-turned angle; forward before side. No air control.
+At a ceiling a rising soul stops rising, and a falling one, pressed by a lowered ceiling, turns upward.
 
-### P_CalcHeight
+Floors and ceilings never make a missile vanish into the sky: there it explodes. Only a wall does (§4.1).
 
-```
-P_CalcHeight(player):
-    player.bob := FixedMul(mo.momx, mo.momx) + FixedMul(mo.momy, mo.momy)
-    player.bob := player.bob >> 2
-    if player.bob > MAXBOB: player.bob := MAXBOB
-    if (player.cheats & CF_NOMOMENTUM) || !onground:
-        player.viewz := mo.z + VIEWHEIGHT
-        if player.viewz > mo.ceilingz - 4*FRACUNIT: player.viewz := mo.ceilingz - 4*FRACUNIT
-        player.viewz := mo.z + player.viewheight          // overrides the clamp above (original)
-        return
-    angle := (FINEANGLES/20 * leveltime) & FINEMASK       // FINEANGLES/20 = 409, FINEMASK = 8191
-    bob := FixedMul(player.bob / 2, finesine[angle])
-    if player.playerstate == PST_LIVE:
-        player.viewheight += player.deltaviewheight
-        if player.viewheight > VIEWHEIGHT:
-            player.viewheight := VIEWHEIGHT; player.deltaviewheight := 0
-        if player.viewheight < VIEWHEIGHT/2:
-            player.viewheight := VIEWHEIGHT/2
-            if player.deltaviewheight <= 0: player.deltaviewheight := 1
-        if player.deltaviewheight:
-            player.deltaviewheight += FRACUNIT/4
-            if player.deltaviewheight == 0: player.deltaviewheight := 1
-    player.viewz := mo.z + player.viewheight + bob
-    if player.viewz > mo.ceilingz - 4*FRACUNIT: player.viewz := mo.ceilingz - 4*FRACUNIT
-```
+## 5. Placing the things of a map
 
-(`mo` = `player.mo`. `FINEANGLES/20*leveltime` is int multiplication, wrapping after
-~5.2 million tics.) `viewz`/`viewheight` do not feed back into game logic except via the
-`viewz != 1` checks, but reproduce them exactly for rendering and savegames.
+### 5.1 When
 
-### P_DeathThink
+The things of a map are placed while it is loaded, after its lines and sectors are ready (chapter 03), in the order of the THINGS
+lump. Then:
 
-```
-P_DeathThink(player):
-    P_MovePsprites(player)
-    if player.viewheight > 6*FRACUNIT: player.viewheight -= FRACUNIT
-    if player.viewheight < 6*FRACUNIT: player.viewheight := 6*FRACUNIT
-    player.deltaviewheight := 0
-    onground := (player.mo.z <= player.mo.floorz)
-    P_CalcHeight(player)
-    if player.attacker && player.attacker != player.mo:
-        angle := R_PointToAngle2(mo.x, mo.y, attacker.x, attacker.y)
-        delta := angle - mo.angle                      // unsigned
-        if delta < ANG5 || delta > (unsigned)(-ANG5):
-            mo.angle := angle
-            if player.damagecount: player.damagecount -= 1
-        else if delta < ANG180: mo.angle += ANG5
-        else: mo.angle -= ANG5
-    else if player.damagecount: player.damagecount -= 1
-    if player.cmd.buttons & BT_USE: player.playerstate := PST_REBORN
-```
+1. In deathmatch every player in the game, in order of number, first loses the reference to a body from before and then gets a
+   body at a random start (§7.3).
+2. The list of items to come back becomes empty.
+3. Sector and line specials start (chapter 08).
 
-Dead players get no power-up countdown, no sector specials, no use-lines. `G_Ticker`
-handles `PST_REBORN` (ch 01).
+In any game but deathmatch, a player who is in the game but has no start in the map is a fatal error.
 
----
+In a game that isn't Doom II (chapter 16), the first thing with number 64, 65, 66, 67, 68, 69, 71, 84, 88 or 89 ends the placing:
+this thing **and all that follow** are ignored. An original mistake that must be kept. The options of that thing don't matter, so
+it happens on every skill.
 
-## Quirks to preserve
+### 5.2 One thing
 
-1. **Thinkers spawned mid-tic run the same tic** (appended to tail of the list being
-   walked). Removal is lazy (`function = -1`); removed thinkers are skipped.
-2. **Freed mobjs stay referenced.** `target`/`tracer`/`attacker` may point at removed mobjs;
-   keep those records readable with their final values.
-3. **One RNG call in every `P_SpawnMobj`** (`lastlook`), plus the extra map-spawn tic
-   randomisation `[RNG]` only for `tics > 0` spawn states.
-4. **`P_Random() - P_Random()`** evaluates left first.
-5. **`P_XYMovement` split check tests only positive momentum** (`xmove > MAXMOVE/2 ||
-   ymove > MAXMOVE/2`): objects moving fast in −x/−y directions take one full step of up to
-   30 units instead of two halves, so they can pass thin obstacles more easily in those
-   directions. Also `xmove/2` (truncation) vs `xmove >>= 1` (floor) loses/gains 1/65536.
-6. **Remaining half-step after a slide or explosion** is still attempted.
-7. **Sky hack only in XY movement**, and only via `ceilingline.backsector`; missiles
-   exploding on floor/ceiling or in `P_CheckMissileSpawn` explode even against sky.
-8. **Lost soul ceiling "bounce"** is a no-op (momz zeroed before being negated); floor bounce
-   works.
-9. **Float target height** uses the floater's own `height>>1` added to `target.z`.
-10. **`P_CalcHeight` airborne clamp is overwritten** (viewz = z + viewheight unclamped).
-11. **`onground` is global**: if `reactiontime > 0` (`P_MovePlayer` skipped), `P_CalcHeight`
-    uses the `onground` value left by the previous player/tic.
-12. **Voodoo dolls**: several start spots for the same player each call `P_SpawnPlayer`; each
-    creates a `MT_PLAYER` mobj with `player = p`, and `p.mo` ends as the **last** one
-    spawned. Earlier bodies are not driven by `P_PlayerThink` but act as the player
-    elsewhere: they pick up items for `p`, pass damage to `p`, trigger player-only lines,
-    use `P_SlideMove`, use `p.cmd` in the friction test, change `p.viewheight` in
-    `P_ZMovement`, and the walking-frame reset in `P_XYMovement` changes the *real*
-    `p.mo`'s state. `G_PlayerReborn` only runs for the first (`PST_REBORN` → `PST_LIVE`).
-13. **`P_LoadThings` uses `break`** for a Doom II-only type in a non-commercial game: every
-    later THINGS entry is skipped too.
-14. **Nightmare respawn** reuses `movecount` as a timer, checks position with the corpse's
-    flags/radius, and only draws `[RNG]` when `leveltime & 31 == 0` and the timer is ≥ 420.
-15. **Item respawn queue** records any removed non-dropped special including ones with a
-    zero `spawnpoint` (e.g. specials not placed by the map); respawning such an entry looks up
-    doomednum 0, finds none, and indexes `mobjinfo[NUMMOBJTYPES]` (out of range in the
-    original; never happens with standard data). The queue overwrites its oldest entry when
-    128 are pending.
-16. **`P_SetMobjState` nested changes**: loop continues with the outer `st.nextstate` if
-    `tics` is 0 after the action.
-17. **Missiles adjust position without relinking** in `P_CheckMissileSpawn`.
-18. **Shareware weapon block** only blocks *selection* of plasma/BFG.
-19. **`P_SpawnPlayer` does not reset `deltaviewheight`/`viewz`**.
+An entry has x, y, an angle in degrees, a thing number and options, all signed 16-bit numbers. Check in this order:
 
-## Verification
+1. Number 11, a deathmatch start: remember it, if fewer than 10 were remembered for this map. Done.
+2. Number 0 or less: nothing happens.
+3. Number 1 to 4, the start of player 0 to 3: remember it as that player's start, replacing an earlier one. If it isn't
+   deathmatch, create the player's body there (§7.1). Done. Options don't matter.
+4. If option 16 is set and it isn't a network game: nothing happens.
+5. The skill must fit: option 1 for the two easiest skills, 2 for the middle one, 4 for the two hardest. If that option isn't set,
+   nothing happens. With `-skill 0` the option asked for is bit 30 of the sign-extended value, so only things with negative
+   options appear.
+6. Find the first type in `things.json` with this thing number. If there is none, it is a fatal error.
+7. In deathmatch, a type with the flag not in deathmatch isn't placed.
+8. If the game runs without monsters, a lost soul and any type with the flag counts as kill isn't placed.
+9. Create the object (§3.1) at x and y, at the ceiling if its type has the flag hangs from ceiling, otherwise on the floor.
+10. The object remembers the whole entry, the **map entry**: x, y, angle, number, options.
+11. If its remaining duration is greater than 0, make one draw. The new remaining duration is 1 + the remainder of the draw by the
+    old one. So equal things don't move in step. Things with duration −1 make no draw.
+12. If it has the flag counts as kill, the level's total of monsters goes up by 1. If it has counts as item, the total of items
+    does.
+13. Its angle is the entry's angle ÷ 45, cut off toward zero, times 45°, with wraparound. For example −90 gives 270°.
+14. If option 8 is set, it gets the flag ambush.
 
-- Spawn every thing of E1M1 (UV, single player) and record the RNG index after
-  `P_LoadThings`: it must equal 1 (per `P_SpawnMobj`) + 1 (per `tics > 0` map thing). Compare
-  with a reference port (e.g. Chocolate Doom) via the `rndindex` after level load.
-- Unit test `P_SetMobjState` on a chain with 0-tic states: all actions are called in order
-  in one call; on `S_NULL` the thinker function becomes `-1`.
-- Unit test thinker ordering: a mobj spawned by a thinker during `P_RunThinkers` executes
-  its `P_MobjThinker` in the same tic; a removed thinker is not executed.
-- Friction: a mobj with `momx = 10*FRACUNIT` on the floor ends with `FixedMul(10<<16,
-  0xE800) = 0x91000` after one tic; with `momx = 0xFFF` it stops.
-- Player: holding forward (`forwardmove = 50`) from rest, momx after tic 1 is
-  `FixedMul(50*2048, finecosine[a])` then friction-reduced; compare against a reference
-  port tic by tic.
-- The IWAD demos (ch 13) exercise all of the above; first desync tic usually identifies
-  spawn RNG count, friction order or `P_ZMovement` order.
+Other options have no effect. §7 and §8 use the same rule for the angle.
+
+## 6. Missiles, puffs and blood
+
+Shortening a duration means here: one draw, and its remainder by 4 is subtracted from the remaining duration. If the result is
+less than 1 it becomes 1.
+
+### 6.1 A missile explodes
+
+1. All momentum becomes 0.
+2. It enters the death state of its type. Only the rocket has an action there, a blast (chapter 06), which happens now, with all
+   its draws, while the rocket still has the flag missile.
+3. Its duration is shortened.
+4. It loses the flag missile.
+5. It plays the death sound of its type, if there is one.
+
+### 6.2 Launching
+
+The **launch check** follows every launch:
+
+1. The duration of the missile is shortened.
+2. Its x, y and z each change by half of its momentum on that axis, rounded down.
+3. It tries to move to the place where it now is (chapter 05). If that fails, it explodes (§6.1), also against a sky wall. It
+   stays at the changed x, y and z, but its sector, floor below and ceiling above are still those from its creation.
+
+This move starts and ends at the same point, so it never crosses a line. But it can hit: something close in front takes the damage
+at once.
+
+**A monster's missile** is launched from the monster at a target:
+
+1. Create the missile at the monster's x and y, 32 units above the monster's z.
+2. It plays the see-sound of its type, if there is one.
+3. Its target becomes the monster.
+4. Its angle is the angle from the monster to the target. If the target is shadowed, add spread 20.
+5. Its x and y momentum are the speed of its type along this angle.
+6. Flight time is the distance between monster and target divided by that speed, cut off to a whole number, at least 1. Its z
+   momentum is (target's z − **monster's** z) ÷ flight time, cut off toward zero.
+7. The launch check.
+
+**A player's missile** looks for something to aim at first:
+
+1. Aim (chapter 05) over 1024 units along the player's angle. If that finds nothing, aim 5.625° (`0x04000000`) further
+   counter-clockwise, then 5.625° clockwise from the player's angle. Take the first angle that finds something, with its slope. If
+   none does, take the player's own angle and slope 0. Aiming makes no draws, but it sets last shot range and last aimed object.
+2. Create the missile at the player's x and y, 32 units above the player's z.
+3. It plays the see-sound of its type, if there is one.
+4. Its target becomes the player's body, its angle the angle found.
+5. Its x and y momentum are the speed of its type along this angle, its z momentum is that speed times the slope. The horizontal
+   speed doesn't drop when the missile flies up or down.
+6. The launch check.
+
+### 6.3 Bullet puff
+
+1. Add spread 10 to the given height, two draws.
+2. Create a bullet puff there.
+3. Its z momentum is 1 unit.
+4. Its duration is shortened.
+5. If the last shot range is exactly 64 units, it enters state 95 (`bullet puff 3`), which skips the spark. A fist does that. The
+   chainsaw's range is a little longer (chapter 07), so it sparks.
+
+### 6.4 Blood
+
+1. Add spread 10 to the given height, two draws.
+2. Create blood there.
+3. Its z momentum is 2 units. It falls back, because blood has gravity.
+4. Its duration is shortened.
+5. By damage: from 9 to 12 it enters state 91 (`blood 2`), below 9 state 92 (`blood 3`). Above 12 it stays as it is.
+
+## 7. Creating a player's body
+
+### 7.1 At a start
+
+This happens at a player start of the map, or at a start chosen by §7.2 or §7.3. The player is the one that the start is for. If
+this player isn't in the game, nothing happens.
+
+1. If the player waits to be reborn: the player gets the starting values (§7.4).
+2. Create an object of type `player` at the start's x and y, on the floor. This is one draw, and no second one for the duration.
+3. Set the color in the body's flags to the player's number: add the number × 67108864 to the flags.
+4. The angle follows the rule in §5.2 step 13. The body belongs to the player. Its health is the player's health.
+5. It becomes the player's body.
+6. The player is alive. Shots without a pause, red flash, pickup flash, extra light and fixed light table are 0. The message is
+   none. The eye height above the feet is 41 units.
+7. The weapon comes up from below (chapter 07).
+8. In deathmatch the player gets all six keys.
+9. For the local player the status bar and the messages start anew (chapter 10).
+
+The eye height in the level and the change of eye height keep their values.
+
+### 7.2 Reborn in a network game
+
+When it happens, before the tic's commands are read, and what happens in single player (the level is loaded again) is in chapter
+01. In a network game:
+
+1. The old body no longer belongs to the player. From now on it is an ordinary corpse.
+2. In deathmatch go on with §7.3.
+3. Otherwise test the player's own start (below). If it is free, create the body there. If not, test the starts of players 0, 1, 2
+   and 3 in this order, the own one again included. At the first free one create the body **of this player**. If none is free,
+   create the body at the player's own start anyway, where it will be stuck.
+
+A start that the map doesn't have is tested with the values from the last map since the program started that had it, or with x, y
+and angle 0 if there was none.
+
+**Testing a start.**
+
+1. The position check of chapter 05 for the player's **old body** at the start, with that body's radius and flags. If it fails,
+   the start isn't free and nothing else happens.
+2. The old body joins the queue of bodies. The queue holds 32. If 32 bodies have joined it since the level was loaded, the oldest
+   one is removed first (§3.2).
+3. Create teleport fog, at the floor height of the sector at the start, shifted in x and y by the table below.
+4. The fog plays `telept`, unless the local player's eye height in the level is exactly raw 1, which means that no tic has run on
+   this level.
+
+The shift depends on the direction of the start. The values are raw. Those from 180° on are an original mistake that must be kept:
+at 180° the fog appears more than 13000 units away.
+
+| Direction | x shift | y shift | | Direction | x shift | y shift |
+|---|---|---|---|---|---|---|
+| 0° | 1310700 | 500 | | 180° | 500 | 876761216 |
+| 45° | 926460 | 927160 | | 225° | 1311720 | −1309700 |
+| 90° | −500 | 1310700 | | 270° | 500 | 500 |
+| 135° | −927160 | 926460 | | 315° | 927160 | 1311720 |
+
+### 7.3 Deathmatch
+
+Fewer than 4 remembered deathmatch starts are a fatal error. Otherwise up to 20 times:
+
+1. Make one draw. Its remainder by the number of remembered starts chooses one.
+2. Test it. If it is free, create the body there, done.
+
+After 20 failures create the body at the player's own start (number 1 to 4) of the map. If neither this map nor an earlier one had
+it, there is no body to play with: a fatal error.
+
+While the level is being loaded, players have no body yet, and the test is a different one: the start is free unless the body of a
+player with a lower number stands at exactly its x and y. Ignore players who aren't in the game. There is no fog, no sound, and no
+body joins the queue. In all other cases it is the test of §7.2.
+
+### 7.4 Starting values
+
+A player who waits to be reborn gets these values. Chapter 01 says who else does.
+
+- health 100, 50 bullets (both can be changed by a patch, chapter 15), no other ammo
+- maximum ammo 200 bullets, 50 shells, 300 cells, 50 rockets
+- fist and pistol owned, pistol as carried and as next weapon
+- fire button held and use button held: yes, so a button that is down must first be released
+- alive
+
+Frags, kills, items and secrets stay. Everything else of the player becomes 0 or none: armor, keys, powers, backpack, cheats,
+attacker, eye heights, the command, and whether the secret level was visited.
+
+## 8. Coming back
+
+### 8.1 Monsters
+
+This works on nightmare skill or with the option for returning monsters (chapter 01). It happens in step 4 of the turn (§4), to an
+object with remaining duration −1 and the flag counts as kill:
+
+1. Its step count goes up by 1. It was not reset at its death, so it goes on from what the living monster had.
+2. If the step count is below 420, done.
+3. If the level clock isn't divisible by 32, done.
+4. Make one draw. If it is above 4, done.
+5. Check the position (chapter 05) of its map entry for this object, with its present radius and flags. If it fails, done. The gap
+   between floor and ceiling isn't tested.
+6. Create teleport fog at the object's x and y, at the floor height of its sector. It plays `telept`.
+7. Create teleport fog at the place of the map entry, at the floor height of the sector there. It plays `telept`.
+8. Create an object of the same type at that place, at the ceiling if its type has the flag hangs from ceiling, otherwise on the
+   floor. It remembers the same map entry, takes its angle (§5.2 step 13), and gets the flag ambush if option 8 is set.
+9. Its reaction time is 18.
+10. The old object is removed.
+
+The new monster makes no draw for its duration and doesn't raise the total of monsters. It takes its first turn in this tic.
+
+A monster that wasn't placed by the map, such as one from a spawn cube, has an empty map entry and comes back at x 0, y 0. The
+rule doesn't ask whether the monster is dead: a living Commander Keen stands in a state of endless duration and is replaced in the
+same way.
+
+### 8.2 Items
+
+The list of items to come back holds at most 127. When one more joins, the oldest is dropped. It is filled in every game (§3.2),
+but items come back only in the second kind of deathmatch (`-altdeath`, chapter 01).
+
+Once per tic (§1.1 step 4), look only at the oldest one. If fewer than 1050 tics have passed since it was removed, nothing
+happens. Otherwise:
+
+1. Create item fog at the x and y of its map entry, at the floor height of the sector there. It plays `itmbk`.
+2. Find the first type with the thing number of the entry. If there is none, it is a fatal error. That concerns items that the map
+   didn't place.
+3. Create this type at the same place, at the ceiling if it has the flag hangs from ceiling, otherwise on the floor. It remembers
+   the map entry and takes its angle.
+4. It leaves the list.
+
+It makes no draw for its duration, doesn't get the flag ambush and doesn't change the total of items. Nothing tests whether the
+place is free.
+
+## 9. The player
+
+### 9.1 The command
+
+A command has forward and sideways (−128 to 127), turn (signed 16 bits) and buttons, which add up:
+
+| Button | Meaning |
+|---|---|
+| 1 | fire |
+| 2 | use |
+| 4 | change weapon |
+| 8, 16, 32 | the wanted weapon, 0 to 7, times 8 |
+| 128 | special command, pause or save (chapter 01). The other bits then have a different meaning |
+
+### 9.2 A player's tic
+
+1. The body has the flag no clipping exactly if the player has the cheat for walking through walls. It is set or cleared here in
+   every tic.
+2. If the body has the flag just attacked, which the chainsaw sets: the command is changed to turn 0, forward 100, sideways 0, and
+   the flag is cleared. The changed command holds for the rest of the tic, also for slowing down (§4.1).
+3. If the player is dead, §9.6 follows instead of everything below.
+4. If the body's reaction time isn't 0, it goes down by 1, and the player can't move or turn in this tic. That holds a player
+   still after a teleport. Otherwise the player moves (§9.3).
+5. Eye height (§9.4).
+6. If the sector of the body has a special other than 0: the rules for damaging floors and secrets (chapter 08).
+7. If it is a special command, all buttons now count as released.
+8. Choosing a weapon (§9.5).
+9. **Use.** If use is pressed and wasn't held: try to use the line in front (chapter 05), and it counts as held. If it isn't
+   pressed, it counts as not held.
+10. The weapon pictures take their tic (chapter 07).
+11. Powers and flashes run down (§9.7).
+
+### 9.3 Walking
+
+1. The turn times 65536 is added to the body's angle.
+2. **Player on ground** becomes yes if the body's z is at most its floor below, otherwise no.
+3. On the ground, if forward isn't 0: add to the x and y momentum a push of forward × 2048 (raw) along the new angle.
+4. On the ground, if sideways isn't 0: likewise sideways × 2048 along the new angle − 90°.
+5. If forward or sideways isn't 0 and the body is in state 149 (`player`), it enters state 150 (`player chase 1`). This happens
+   also in the air.
+
+In the air the player can turn but not push.
+
+### 9.4 Eye height and bob
+
+**Bob.** It is (x momentum² + y momentum²) ÷ 4, with fixed-point multiplications, the division rounded down, and at most 16 units.
+It is calculated in every tic, because the weapon picture uses it too.
+
+**In the air.** If the player on ground value is no, or the player has the "no momentum" cheat: the eye height in the level is the
+body's z + the eye height above the feet. Nothing limits it to the ceiling, an original mistake that must be kept. The eye height
+above the feet and its change stay as they are, and the rest of this section doesn't happen.
+
+The player on ground value is a single one for all players. A player whom step 4 of §9.2 holds still doesn't renew it, so the
+value of the player handled last before is used, maybe from the tic before.
+
+**On the ground**, first only if the player is alive:
+
+1. The change of eye height is added to the eye height above the feet.
+2. If the eye height above the feet is more than 41 units, it becomes 41 units and the change becomes 0.
+3. If it is less than 20.5 units, it becomes 20.5 units, and if the change is 0 or less, the change becomes raw 1.
+4. If the change isn't 0, add ¼ unit to it. If it is now 0, it becomes raw 1.
+
+Then for everyone: the eye height in the level is the body's z + the eye height above the feet + (bob ÷ 2) × the sine entry with
+the index 409 × level clock, taken modulo 8192. The product of 409 and the clock wraps. If the result is higher than the body's
+ceiling above − 4 units, it becomes that.
+
+Eye heights never influence the game, except for the mark raw 1 (§1.1, §7.2).
+
+### 9.5 Choosing a weapon
+
+If the button for changing is pressed, the wanted weapon is the number in the command: 0 fist, 1 pistol, 2 shotgun, 3 chaingun, 4
+rocket launcher, 5 plasma rifle, 6 BFG, 7 chainsaw. Then:
+
+1. If it is the fist and the player owns the chainsaw, it becomes the chainsaw, unless the player carries the chainsaw **and** has
+   berserk.
+2. In Doom II, if it is the shotgun and the player owns the super shotgun and doesn't carry it, it becomes the super shotgun.
+3. If the player owns the weapon and doesn't already carry it, it becomes the next weapon. In the shareware game this doesn't work
+   for the plasma rifle and the BFG.
+
+Ammo doesn't matter here. The change itself happens when the weapon picture allows it (chapter 07).
+
+### 9.6 Dead
+
+1. The weapon pictures take their tic (chapter 07).
+2. If the eye height above the feet is more than 6 units, it goes down by 1 unit. If it is then less than 6 units, it becomes 6
+   units. The change of eye height becomes 0.
+3. Player on ground is set as in §9.3 step 2.
+4. Eye height and bob as in §9.4.
+5. **Looking at the killer.** If the player has an attacker other than the own body, compare the angle from the body to the
+   attacker with the body's angle. Let the difference be the first minus the second, unsigned. *Small* is `0x038E38E3`, almost 5°.
+   - If the difference is less than *small*, or greater than 2³² − *small*: the body faces the attacker exactly, and the red flash
+     counter goes down by 1 if it isn't 0.
+   - Otherwise the body turns by *small*, counter-clockwise if the difference is less than 180°, else clockwise. The red flash
+     stays.
+6. Without such an attacker, the red flash counter goes down by 1 if it isn't 0.
+7. If button 2 is set, the player now waits to be reborn. This also reads the bits of a special command, and saving a game sets
+   bit 2. So saving while dead counts as pressing use.
+
+Nothing else of §9.2 happens: powers and the pickup flash stand still, sector specials do nothing, and a button that was held
+still counts as held.
+
+### 9.7 Powers and flashes
+
+Each counter below changes only if it isn't 0. In order:
+
+1. Berserk goes **up** by 1. It shows how long ago it was taken.
+2. Invulnerability goes down by 1.
+3. Partial invisibility goes down by 1. When it reaches 0, the body loses the flag shadowed.
+4. Light visor and radiation suit go down by 1. The computer map never ends.
+5. The red flash and the pickup flash go down by 1.
+
+Then the fixed light table is set. A power counts here as **showing** if more than 128 tics are left or if the remaining tics
+modulo 16 are 8 or more. That makes it blink at the end.
+
+| Case, first that fits | Fixed light table |
+|---|---|
+| invulnerable | 32 (inverted colors) if it is showing, else 0, even with a light visor |
+| light visor | 1 (almost full brightness) if it is showing, else 0 |
+| otherwise | 0 |
+
+### 9.8 Extra bodies
+
+If a map has several starts for the same player, each creates a body (§7.1). The last one is the player's body, and the commands
+move only this one. The others are known as voodoo dolls. They also belong to the player, so:
+
+- They pick up items for the player and pass damage on to the player (chapter 07), and they trigger lines as a player does
+  (chapter 08).
+- They slide along walls, and their slowing down looks at the player's command.
+- When such a body steps up or lands hard, the player's eye moves (§4.2). When one comes to rest, the player's real body stops its
+  walking animation (§4.1).
+
+The starting values are given only at the first of these starts, because the player is alive afterwards. Step 6 and 7 of §7.1
+happen for each.
+
+## 10. Flags
+
+This is what each flag does. "05" and the like name the chapter with the details. A flag comes from the type unless the table says
+otherwise.
+
+| Flag | Effect |
+|---|---|
+| pickup | An object that picks up items takes it when they touch (05, 07). When removed, it can come back (§3.2) |
+| solid | Blocks others (05). Cleared when a monster becomes passable while dying (06), when a player dies (07), and when a corpse is crushed (05) |
+| shootable | Can be damaged. Bullets and aiming find it, and blasts, crushers, missiles, charging souls and arriving teleports hurt it (05). Monsters give up a target without it (06). Cleared at death (07) |
+| not in sector list | Isn't in its sector's list of objects, so it isn't drawn (05, 09) |
+| not in blockmap | Others can't find it: it can't be touched, shot, blasted, crushed, or lifted by a moving floor. It can still move and hit others itself (05) |
+| ambush | The monster waits until it sees its target (06). Set by option 8 of the map (§5.2, §8.1), cleared when the monster faces its target |
+| just hurt | The monster will shoot back without hesitating (06). Set by damage that causes pain (07), cleared by that decision |
+| just attacked | A monster first walks on before it attacks again (06). For a player: pulled forward for a tic (§9.2), set by the chainsaw (07) |
+| hangs from ceiling | Is placed at the ceiling by §5.2 and §8. Only the flag in the type counts. It has no other effect; what keeps it up is no gravity |
+| no gravity | Doesn't fall (§4.2). Cleared at death, except for the lost soul (07) |
+| crosses ledges | May move over a drop of more than 24 units (05). Set at death (07) |
+| picks up items | Takes pickups that it touches (05, 07) |
+| no clipping | Passes through everything: position checks and moves always succeed, and it crosses no special lines (05). As a missile it doesn't explode at floor or ceiling (§4.2). Damage doesn't push it (07). For a player it follows the cheat (§9.2) |
+| slides | No effect |
+| floats | Moves up and down toward its target (§4.2), changes height to pass obstacles (06), may cross ledges (05), and isn't put on the floor after a step (06). Cleared at death (07) |
+| teleporting | Moves skip the tests for a step up and for head room at its current z, and cross no special lines (05). No type has it, and no rule sets it |
+| missile | Hits what it touches, except its shooter, passes over and under things, and ignores lines that block only walkers (05). It doesn't slow down, and explodes when blocked or at floor and ceiling (§4). Teleporters ignore it (08). Cleared when it explodes |
+| dropped | Set on the item that a dying monster leaves (07). It gives less ammo (07), never comes back (§3.2), and disappears when crushed (05) |
+| shadowed | Is drawn as a flickering shadow (09). Monsters aim badly at it (§6.2, 06). For a player it lasts as long as partial invisibility (07, §9.7) |
+| no blood | Bullets make a puff on it, not blood (05) |
+| corpse | Set at death (07). Can be raised by an arch-vile (06), and slides off ledges (§4.1) |
+| adjusting height | Set while a floating monster changes height to pass an obstacle, cleared by its next free step (06). Meanwhile it doesn't float toward its target (§4.2) |
+| counts as kill | Counts for the level's total of monsters (§5.2), and its death for the kills (07). It can come back (§8.1), and isn't placed in a game without monsters (§5.2) |
+| counts as item | Counts for the level's total of items (§5.2), and for the player's items when taken (07) |
+| charging | A lost soul in flight (06). It deals damage to the first thing that it touches, which ends the charge (05). It doesn't slow down or float, and floor and ceiling act as in §4.2. Damage takes its momentum away and causes it no pain (07). Cleared at death and when it has no x and y momentum (§4.1) |
+| not in deathmatch | Isn't placed by the map in deathmatch (§5.2) |
+| color | Two bits for the color of a player's clothes: 0 green, 1 gray, 2 brown, 3 red (§7.1, 09) |
+
+## 11. Verification
+
+- After loading a map in single player, the number of draws made so far is one for each object created, plus one for each thing
+  other than a player whose first state has a duration above 0, plus the draws of light specials (chapter 08).
+- A chain of states with duration 0 runs all its actions in one tic. If its last state is followed by state 0, the object is gone
+  in the same tic.
+- A missile launched by a monster in its turn has already moved twice at the end of the tic: the half step of the launch and its
+  first turn.
+- An object without a player on the floor, with x momentum of 10 units and free space, has raw `0x91000` after one tic. With raw
+  `0xFFF` it has 0, with raw `0x1000` it has raw `0xE80`.
+- An object that moves 30 units per tic west makes one attempt, and one that moves 30 units east makes two attempts of 15 units.
+- An object that falls from rest has z momentum −2, −3, −4 units after its first three tics in the air, and starts to move in the
+  second.
+- A charging lost soul that meets the floor: compare the two versions in the table of §4.2.
+- A corpse on nightmare makes draws for coming back only when the level clock is divisible by 32, and never before its step count
+  is 420.
+- A rocket fired at a sky wall vanishes without a sound. When it reaches a sky ceiling from below, it explodes.

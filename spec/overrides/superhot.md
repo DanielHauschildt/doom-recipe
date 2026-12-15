@@ -1,49 +1,43 @@
-# 17 — Override: SUPERHOT (time moves when you move)
+# 17 — Override: Superhot (time moves when you move)
 
 This chapter changes the game. Where it differs from chapters 01–16, **this chapter wins**;
 everything it does not mention stays as specified there. It always applies (no option).
 
-## 17.1 World tics and frozen tics
+## 17.1 Moving tics and frozen tics
 
-In `P_Ticker` (chapter 04), after the `paused` and menu checks and **before** the
-`P_PlayerThink` loop, decide whether the world moves in this tic:
+In every tic in which the level runs (it doesn't run while the game is paused or a menu stops it, chapter 01), the
+world either moves or is frozen. This is decided before any player takes their turn. The world moves if at least one of these is true:
 
-```
-world := (leveltime & 7) == 0                    // leveltime before this tic's increment
-for i in 0..3: if playeringame[i]:
-    p := players[i]
-    if p.playerstate != PST_LIVE: world := true
-    c := p.cmd                                   // as delivered for this tic, before P_PlayerThink changes it
-    if c.forwardmove != 0 or c.sidemove != 0: world := true
-    if (c.buttons & BT_SPECIAL) == 0 and (c.buttons & (BT_ATTACK | BT_USE | BT_CHANGE)) != 0: world := true
-```
+- The level clock, before this tic raises it, is divisible by 8.
+- A player in the game isn't alive (dead, or waiting to be reborn).
+- The command of a player in the game for this tic has a forward or sideways movement that isn't 0.
+- The command of a player in the game has the fire, use or change-weapon button pressed, and isn't a special command
+  (pause or save, chapter 01).
 
-Turning alone does not move time. A player standing still sees the world run at 1/8 speed.
+The command counts as it was delivered, before the player's turn changes anything in it. Turning alone does not move time. A player
+standing still sees the world run at 1/8 speed.
 
-Then:
+Then the tic goes on:
 
-```
-for i in 0..3: if playeringame[i]: P_PlayerThink(players[i])      // always
-if world:
-    P_RunThinkers(); P_UpdateSpecials(); P_RespawnSpecials()      // as chapter 04
-else:
-    frozen P_RunThinkers (17.2)                                   // the other two are skipped
-leveltime += 1                                                    // always
-```
+1. Every player in the game takes their turn (chapter 04), in moving and in frozen tics.
+2. If the world moves: all objects and movers take their turn, then the level's animations, scrolling walls, switch
+   timers and time limit, then the return of items, all as usual.
+3. If it is frozen: only §17.2 happens instead of step 2.
+4. The level clock goes up by 1, always.
 
-## 17.2 The frozen thinker walk
+## 17.2 A frozen tic
 
-Same walk as `P_RunThinkers`, in the same order, and removed thinkers are unlinked and freed
-as usual. A thinker's function is called only if it is `P_MobjThinker` **and** the mobj's
-`player` is not null. So players (and voodoo dolls) keep moving and animating, while monsters,
-missiles, puffs, items, doors, lifts, lights, scrolling walls, animated textures, button timers
-and item respawns stand still. A frozen thinker's `tics` do not count down.
+Go through objects and movers in the usual order (order of creation). Only objects that are the body of a player take their turn,
+including the extra bodies that some maps have for a player (voodoo dolls). These keep moving and animating as usual. Objects and movers that
+were removed disappear for good as usual. Everything else stands still: monsters, missiles, puffs, items, doors, lifts,
+lights, scrolling walls, animated textures, switch timers, the level's time limit and the return of items. The remaining duration of a frozen
+object's state doesn't go down, and it makes no draws.
 
-Weapon sprites, power timers, damage floors, `damagecount` and `bonuscount` belong to
-`P_PlayerThink` and run every tic. Status bar, sound and rendering are unchanged.
+Weapon pictures, power timers, damaging floors and the counters for the red and the pickup flash belong to the player's turn
+and run in every tic. Status bar, sound and drawing are unchanged.
 
 ## 17.3 Verification
 
-- A player who sends empty commands: monsters' `tics` change only in tics whose
-  `leveltime & 7` was 0 before the increment.
+- A player who sends empty commands: the remaining durations of monsters' states change only in tics before which the level
+  clock was divisible by 8.
 - A rocket fired by a player who then stands still hangs in the air and moves every 8th tic.

@@ -4,7 +4,7 @@ This is a description of how the game DOOM behaves. It says what happens, in whi
 numbers. It doesn't say how to write the program: any structure is fine as long as the results are the same.
 
 It contains no game assets. Graphics, sounds, music and levels come from a game file (IWAD) that the player
-supplies: an original `DOOM.WAD` or `DOOM2.WAD`, or the free Freedoom files. The English texts are in chapters 07 and 10.
+supplies: an original `DOOM.WAD` or `DOOM2.WAD`, or the free Freedoom files. The English texts are in `../data/texts.json`.
 The description is derived from id Software's GPL release and is under GPLv2 (`../LICENSE-GPLv2.txt`).
 
 ## 1. What "correct" means
@@ -31,6 +31,8 @@ ones don't happen. "Nothing happens" means no effect and no random draw.
   wrap. "Clockwise" lowers the number. An angle difference is unsigned unless the text says signed.
 - **Along an angle**: the angle without its lowest 19 bits is the table index, 0 to 8191. x is the length times the
   cosine entry and y the length times the sine entry, each with fixed-point multiplication (chapter 02).
+- **Symbols**: *a* ⊗ *b* and *a* ⊘ *b* are fixed-point multiplication and division (chapter 02). ⌊*a*⌋ is *a* rounded down, also
+  when negative. The **size** of a number is the number without its sign.
 - **Distance**: the approximate distance of chapter 02 §6, from x and y only.
 
 ## 3. Random numbers
@@ -81,7 +83,8 @@ Every chapter uses these terms. Those in the table of chapter 14 are also what t
 | Term | Meaning |
 |---|---|
 | player | one of up to four players, numbered 0 to 3. The player's **body** is an object |
-| viewed player | the player whose view is shown on this computer |
+| local player | the player who sits at this computer. Input, status bar, messages and hearing belong to this player |
+| viewed player | the player whose view is shown. Usually, but not always, the local player |
 | player's health | a value of its own besides the body's health. It is never below 0; the body's can be |
 | command | a player's input for one tic: forward, sideways, turn, buttons |
 | weapon picture, flash picture | the two pictures of the weapon in front of the view. Each has a state, a remaining duration and a position |
@@ -96,14 +99,26 @@ Every chapter uses these terms. Those in the table of chapter 14 are also what t
 | sector | an area with one floor, ceiling and light |
 | subsector | a convex piece of a sector, from the map file |
 | opening | the vertical gap between the two sectors of a line: from the higher floor to the lower ceiling |
-| block | one cell of the blockmap, 128 × 128 units |
+| cell | one square of the blockmap, 128 × 128 units. (The texts also say "cell" for the ammo of the plasma rifle and BFG) |
+| neighbor | a sector on the other side of a two-sided line |
 | line special, sector special | the number in the map that says what a line or sector does (chapter 08) |
 | tag | the number that connects a line to sectors |
+
+**The game**
+
+| Term | Meaning |
+|---|---|
+| edition | what the game files contain: shareware, registered, retail (The Ultimate Doom) or Doom II (chapter 16) |
+| version | which release of the program is meant, such as 1.9 (chapter 16) |
+| network game | a yes/no property of the running game that switches on the rules for several players (chapter 01) |
+| deathmatch | mode 1, or mode 2 in which items come back. 0 is cooperative |
+| recording | a demo: the commands of all players for every tic |
 
 **Results that outlive a rule.** A few rules leave a value behind that a later, unrelated rule reads:
 
 | Term | Meaning |
 |---|---|
+| last opening | the opening that was looked at last (chapter 05) |
 | last shot range | the range used by the last aim or shot of anyone |
 | last aimed object | the object found by the last aim, or none |
 | touched lines | the special lines touched by the last position check, in order, and their count |
@@ -124,6 +139,7 @@ The order of the entries matters, because maps, recordings, saved games and patc
 | `sine.json` (10240), `tangent.json` (4096), `arctangent.json` (2049) | tables for angles. Cosine of index *i* is sine entry *i* + 2048 |
 | `random.json` | the 256 random values |
 | `switches.json`, `animations.json` | switch textures, and animated floors and walls |
+| `texts.json` | all English texts, with a plain key each |
 | `gamma.json` | 5 brightness curves of 256 values, for the display |
 
 Use the angle tables as they are. Calculated sines differ in the last digits.

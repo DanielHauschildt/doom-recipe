@@ -1,313 +1,165 @@
-# 16 — Game versions (`gameversion`)
+# 16 — Game versions
 
-The reference port (Chocolate Doom) emulates one of several DOS executables. The choice is
-the global `gameversion`, fixed once at startup. Many routines then branch on it. This
-chapter covers four things: how the version is chosen, every place it changes behaviour,
-the exact rules for each branch that affects game state, and two related confirmed findings
-(stair `crush`, `numspechit`). Where this chapter and chapters 01–12 disagree, **this
-chapter and chapter 13 win**. The list in §16.8 names each wrong passage.
+The original program exists in several versions that differ in small rules. This chapter says which version is
+emulated for which game file, and what each version does differently. The other chapters describe version 1.9 of Doom II and
+registered Doom, and The Ultimate Doom where that differs. These two are all that the Freedoom files need (§16.3).
 
-Terms used below: **sync** means the branch changes game state, so it shows up in the
-chapter 14 hash or in what a demo does. **UI** means display, sound or menus only.
+## 16.1 The versions
 
----
+In order of age. "Before", "from … on" and "up to" in all chapters mean the order in this table, not the release date of the game.
 
-## 16.1 The enums (order matters)
-
-Comparisons such as `gameversion >= exe_ultimate` use the **numeric order** below.
-
-| value | `gameversion` | executable | `-gameversion` arg |
+| # | Version | `-gameversion` | Version number in recordings |
 |---|---|---|---|
-| 0 | `exe_doom_1_2` | Doom v1.2 (shareware/registered) | `1.2` |
-| 1 | `exe_doom_1_5` | Doom v1.5 | `1.5` |
-| 2 | `exe_doom_1_666` | Doom / Doom II v1.666 | `1.666` |
-| 3 | `exe_doom_1_7` | v1.7/1.7a | `1.7` |
-| 4 | `exe_doom_1_8` | v1.8 | `1.8` |
-| 5 | `exe_doom_1_9` | v1.9 (registered Doom, Doom II) | `1.9` |
-| 6 | `exe_hacx` | Hacx | `hacx` |
-| 7 | `exe_ultimate` | The Ultimate Doom | `ultimate` |
-| 8 | `exe_final` | Final Doom (first exe) | `final` |
-| 9 | `exe_final2` | Final Doom (id Anthology exe) | `final2` |
-| 10 | `exe_chex` | Chex Quest | `chex` |
+| 1 | Doom 1.2 | `1.2` | none (§16.5.18); 109 is accepted too |
+| 2 | Doom 1.5 | `1.5` | 109 |
+| 3 | Doom and Doom II 1.666 | `1.666` | 106 |
+| 4 | 1.7 and 1.7a | `1.7` | 107 |
+| 5 | 1.8 | `1.8` | 108 |
+| 6 | 1.9: registered Doom, Doom II | `1.9` | 109 |
+| 7 | Hacx | `hacx` | 109 |
+| 8 | The Ultimate Doom | `ultimate` | 109 |
+| 9 | Final Doom, first release | `final` | 109 |
+| 10 | Final Doom, later release | `final2` | 109 |
+| 11 | Chex Quest | `chex` | 109 |
 
-Because of this order:
-- `exe_hacx` counts as "≥ 1.5, > 1.2, < ultimate". Hacx gets **none** of the Ultimate
-  behaviours.
-- `exe_final`, `exe_final2` and `exe_chex` all count as "≥ ultimate".
-- There is no version between 1.2 and 1.5. So `< exe_doom_1_5`, `<= exe_doom_1_2` and
-  `== exe_doom_1_2` all select the same version.
+So Hacx has none of the changes that came with Ultimate Doom, and both Final Doom versions and Chex Quest have all of them,
+unless a rule names a single version. "Before 1.5" means only version 1.2.
 
-Shorthand used in this chapter:
-- `V12 := (gameversion == exe_doom_1_2)`
-- `ULT := (gameversion >= exe_ultimate)`, which covers ultimate, final, final2 and chex.
+Three things are kept apart:
 
-`gamemission` values: `doom`=0, `doom2`=1, `pack_tnt`=2, `pack_plut`=3, `pack_chex`=4,
-`pack_hacx`=5 (others are not Doom). `logical_gamemission` is `doom` for `pack_chex`,
-`doom2` for `pack_hacx`, and `gamemission` otherwise.
-`gamemode` values: `shareware`=0, `registered`=1, `commercial`=2, `retail`=3, `indetermined`=4.
+- The **version**: which program is emulated.
+- The **edition**: how much the game file contains. It is *shareware* (1 episode), *registered* (3 episodes), *Ultimate* (4
+  episodes) or *Doom II* (numbered maps without episodes; also Final Doom and Hacx).
+- The **game**: Doom, Doom II, TNT, Plutonia, Chex Quest or Hacx. It selects names, texts and music. Chex Quest
+  counts as Doom and Hacx as Doom II, unless a rule names them.
 
----
+## 16.2 How the version is chosen
 
-## 16.2 Choosing the version
+This happens once at the start, after the game file is loaded and before any added file (`-file`) is. The steps follow in this order.
 
-Startup order in `D_DoomMain`, with only the relevant steps:
+### 16.2.1 Game, by file name
 
-1. `D_FindIWAD` finds the IWAD and sets `gamemission` from its **file name**.
-2. The IWAD is added. PWADs from `-file` are **not** loaded yet.
-3. `D_IdentifyVersion` sets `gamemode` (and may set `gamemission`).
-4. `InitGameVersion` sets `gameversion`.
-5. `gamevariant` is detected (`freedoom` when the IWAD has a `FREEDOOM` lump and no
-   `FREEDM` lump). `LoadIwadDeh` then applies the IWAD's DEHACKED lump (chapter 15) and the
-   version-specific patches (§16.4, rows D1–D3).
-6. Later: PWADs are loaded, then `D_SetGameDescription`. That function only builds the
-   title string (for example "Freedoom: Phase 1") and has **no effect on the version**.
+The name of the game file without its folder, ignoring upper and lower case, decides:
 
-### 16.2.1 `gamemission` from the file name (`IdentifyIWADByName`)
+| File name | Game |
+|---|---|
+| `doom2.wad`, `doom2f.wad`, `freedoom2.wad`, `freedm.wad` | Doom II |
+| `plutonia.wad` | Plutonia |
+| `tnt.wad` | TNT |
+| `doom.wad`, `doom1.wad`, `freedoom1.wad` | Doom |
+| `chex.wad` | Chex Quest |
+| `hacx.wad` | Hacx |
 
-The base name of the `-iwad` path is compared case-insensitively against this table, in
-order. The first match wins.
+With any other name, go through the lumps in the order of the file. The first that is called `MAP01` makes it Doom II, the first that is called `E1M1`
+makes it Doom, whichever comes first. If there is neither, it is a fatal error ("Unknown or invalid IWAD file.").
 
-| name | mission | (mode hint, unused for Doom) |
+### 16.2.2 Edition, by contents
+
+- **Doom and Chex Quest:** Ultimate if there is a lump `E4M1`, otherwise registered if there is a lump `E3M1`, otherwise
+  shareware. A lump that is the very first in the file doesn't count here.
+- **All others:** Doom II. Here the option `-pack` with `doom2`, `tnt` or `plutonia` (upper or lower case) replaces the game by Doom II, TNT or Plutonia.
+  Another word is a fatal error.
+
+### 16.2.3 Version
+
+With `-gameversion`, the version is the one with exactly this name in §16.1. An unknown name prints the list and is a fatal error
+("Unknown game version", with the name). Without the option:
+
+| Game and edition | Version |
+|---|---|
+| Chex Quest | Chex Quest |
+| Hacx | Hacx |
+| shareware, registered, or the game Doom II | by the recordings in the file, see below |
+| the game Doom, edition Ultimate | Ultimate Doom |
+| TNT, Plutonia | Final Doom, first release |
+
+**By the recordings.** Look at the lumps `DEMO1`, `DEMO2` and `DEMO3` in this order. Skip one that is missing or is the very first lump of the file.
+The first byte decides: 0 to 4 means version 1.2, 106 means 1.666, 107 means 1.7, 108 means 1.8 and 109 means 1.9. With any other
+byte, look at the next one. If none decides, it is version 1.9.
+
+**Afterwards**, in both cases:
+
+1. Version 1.2 doesn't know the second kind of deathmatch (`-altdeath`). It becomes ordinary deathmatch.
+2. Before Ultimate Doom, the edition Ultimate becomes registered. So the fourth episode isn't offered.
+3. Before Final Doom, the games TNT and Plutonia become Doom II.
+
+Nothing else has an influence. In particular, `DEMO4`, added files and the recording that is being played don't change the version. A
+recording of another version is a fatal error (§16.5.18).
+
+### 16.2.4 Patches that belong to a version
+
+After the version is chosen, unless `-nodeh` is given, these patches are applied in this order:
+
+- If the game file has a lump `FREEDOOM`, its `DEHACKED` lump (chapter 15). If it is missing, nothing happens.
+- Hacx: the `DEHACKED` lump of the game file.
+- Chex Quest: the file `chex.deh`. Version 1.2: the file `doom12.deh`. They are looked for next to the game file, then where
+  game files are looked for.
+
+For the last two points a missing patch is a fatal error. These patches change object types, states and more, and without them these three versions can't be
+emulated correctly. An engine may refuse them.
+
+## 16.3 The Freedoom files
+
+| File | Game | Edition | Version |
+|---|---|---|---|
+| `freedoom1.wad` | Doom | Ultimate, because it has `E4M1` | **Ultimate Doom** |
+| `freedoom2.wad` | Doom II | Doom II | **1.9**, because its `DEMO1` begins with 109 |
+
+Renamed files give the same result. Every engine must choose these two by itself and emulate them exactly. `-gameversion` should
+be accepted with all names of §16.1.
+
+In the rules for the game state these two versions differ only in the following points:
+
+| Rule | Ultimate Doom | 1.9 |
 |---|---|---|
-| doom2.wad | doom2 | commercial |
-| plutonia.wad | pack_plut | commercial |
-| tnt.wad | pack_tnt | commercial |
-| doom.wad | doom | retail |
-| doom1.wad | doom | shareware |
-| doom2f.wad | doom2 | commercial |
-| chex.wad | pack_chex | retail |
-| hacx.wad | pack_hacx | commercial |
-| **freedoom2.wad** | **doom2** | commercial |
-| **freedoom1.wad** | **doom** | retail |
-| freedm.wad | doom2 | commercial |
+| Charging object hits the floor (§16.5.1) | bounces | doesn't bounce |
+| Last boss outside Doom II (§16.5.2) | by episode | any boss on map 8 |
+| Episode of a new game (§16.5.17) | 0 becomes 4 | limited to 1 to 3 |
+| Title sequence (§16.5.19) | 7 steps | 6 steps |
 
-If no name matches, `gamemission := none`.
+## 16.4 Overview
 
-### 16.2.2 `D_IdentifyVersion` (sets `gamemode`)
+Differences that can change the game state. "Otherwise" describes version 1.9, unless the row says something else.
 
-```
-if gamemission == none:                         // unknown file name: look at the content
-    for each lump in directory order:
-        if name == "MAP01": gamemission := doom2; break
-        if name == "E1M1":  gamemission := doom;  break
-    if still none: fatal "Unknown or invalid IWAD file."
-if logical_gamemission == doom:
-    if   W_CheckNumForName("E4M1") > 0: gamemode := retail      // NB: "> 0", not ">= 0"
-    elif W_CheckNumForName("E3M1") > 0: gamemode := registered
-    else:                               gamemode := shareware
-else:
-    gamemode := commercial
-    if -pack <doom2|tnt|plutonia> given: gamemission := that pack
-```
-
-### 16.2.3 `InitGameVersion` (sets `gameversion`)
-
-```
-if -gameversion <arg> given:
-    gameversion := row of §16.1 whose arg matches exactly (case-sensitive)
-    no match: print the list, fatal "Unknown game version '<arg>'"
-else:
-    if   gamemission == pack_chex: gameversion := exe_chex
-    elif gamemission == pack_hacx: gameversion := exe_hacx
-    elif gamemode in {shareware, registered}
-         or (gamemode == commercial and gamemission == doom2):
-        gameversion := exe_doom_1_9
-        for i in 1, 2, 3:                                  // lumps "demo1".."demo3" only
-            if W_CheckNumForName("demo<i>") > 0:           // "> 0"
-                v := first byte of that lump
-                if   v in 0..4: gameversion := exe_doom_1_2; break
-                elif v == 106:  gameversion := exe_doom_1_666; break
-                elif v == 107:  gameversion := exe_doom_1_7;  break
-                elif v == 108:  gameversion := exe_doom_1_8;  break
-                elif v == 109:  gameversion := exe_doom_1_9;  break
-                // any other byte (105, 110, 111, ...): try the next demo lump
-    elif gamemode == retail:      gameversion := exe_ultimate     // no demo scan
-    elif gamemode == commercial:  gameversion := exe_final        // tnt / plutonia (or -pack)
-
-// adjustments, applied after either path:
-if gameversion <= exe_doom_1_2 and deathmatch == 2: deathmatch := 1   // no altdeath before v1.4
-if gameversion < exe_ultimate and gamemode == retail: gamemode := registered
-if gameversion < exe_final and gamemode == commercial
-   and gamemission in {pack_tnt, pack_plut}: gamemission := doom2
-```
-
-**What does and does not influence the choice:**
-- Only the **IWAD's own** `DEMO1`..`DEMO3` lumps are read, and only for shareware,
-  registered and Doom II IWADs. PWADs are loaded later and are never consulted. `DEMO4` is
-  never consulted.
-- **The demo being played does not change `gameversion`.** `G_DoPlayDemo` only checks the
-  version byte (§16.5.18). A mismatch is a fatal error, not a switch.
-- `-gameversion` overrides everything, including a retail or Final Doom IWAD.
-  Example: `-gameversion 1.9` with a retail IWAD demotes `gamemode` to `registered`.
-- `-pack tnt` or `-pack plutonia` on a Doom II IWAD gives `exe_final`.
-
-### 16.2.4 Results for the Freedoom IWADs (verified against the 0.13 files)
-
-| IWAD | mission (by name) | `E4M1` / `E3M1` / `MAP01` | gamemode | demo bytes | **gameversion** |
-|---|---|---|---|---|---|
-| `freedoom1.wad` | doom | E4M1 at index 297 | **retail** | DEMO1–4: 109 (not read) | **`exe_ultimate`** |
-| `freedoom2.wad` | doom2 | MAP01 at index 0 | **commercial** | DEMO1: 109 | **`exe_doom_1_9`** |
-
-Both have `gamevariant = freedoom` and get their DEHACKED lump applied. Chocolate prints
-"Emulating the behavior of the 'Ultimate Doom' executable." for freedoom1 and "... 'Doom 1.9'
-..." for freedoom2. If the files are renamed, the content scan gives the same result:
-freedoom1 meets `E1M1` before any `MAP01`, and freedoom2's first lump is `MAP01`.
-
-A conforming engine must default to the same choices. It should also accept
-`-gameversion <arg>` with the §16.1 values. The recommended minimum is to support
-`exe_doom_1_9` and `exe_ultimate` exactly (this covers all Freedoom demos), and to keep
-every other version's branches as specified below.
-
----
-
-## 16.3 Version predicates per Freedoom IWAD
-
-| predicate | freedoom1 (ultimate) | freedoom2 (1.9) |
-|---|---|---|
-| `V12` | false | false |
-| `gameversion >= exe_doom_1_5` | true | true |
-| `ULT` | **true** | **false** |
-| `gameversion == exe_final` | false | false |
-| `gameversion == exe_chex` | false | false |
-
-So among the sync rules, the only ones that differ between the two Freedoom IWADs are
-these:
-- the lost-soul floor bounce (§16.5.1);
-- `G_InitNew`'s episode handling (§16.5.17);
-- the attract-loop length (§16.5.19).
-
-`A_BossDeath` (§16.5.2) is the Ultimate version for freedoom1. It is unused for freedoom2,
-which is commercial.
-
----
-
-## 16.4 Every version-dependent branch
-
-Columns: **ID**; **file:function**; **condition (true side)**; **true side → else side**;
-**Sync?**. IDs that start with "S" have exact rules in §16.5.
-
-### Game logic
-
-| ID | file:function | condition | behaviour (true → else) | Sync? |
+| § | Subject | Versions | What they do | Otherwise |
 |---|---|---|---|---|
-| S1 | p_mobj.c:P_ZMovement | `ULT` | lost soul hitting the floor reverses `momz` **before** the landing code (real bounce) → reverses it **after** `momz` was zeroed (no bounce when falling; reverses an upward `momz`) | **yes** |
-| S2 | last boss (non-commercial only) | `ULT` | per-episode boss types (E1 baron, E2 cyber, E3 spider, E4M6 cyber, E4M8 spider) → any boss on map 8, but a baron only in episode 1 | **yes** |
-| S3 | melee reach | `< 1.5` | 64 units → 44 units + radius of the victim's type | **yes** |
-| S4 | loyalty | `> 1.2` | threshold reset to 0 when the target is gone or dead, else decrement → always decrement | **yes** |
-| S5 | demon bite | `>= 1.5` | reach check → no reach check | **yes** |
-| S6 | demon bite | `V12` | `P_LineAttack(actor, actor.angle, MELEERANGE, 0, damage)` → `P_DamageMobj(target, actor, actor, damage)` | **yes** |
-| S7 | p_inter.c:P_DamageMobj | `< 1.5` | a monster can retarget itself (`source == target` allowed) → not allowed | **yes** |
-| S8 | p_inter.c:P_KillMobj | `== exe_chex` | no item drop at all → normal drop | **yes** |
-| S9 | p_map.c:PIT_ChangeSector | `> 1.2` | crushed corpse loses `MF_SOLID` → keeps it | **yes** |
-| S10 | p_sight.c:P_CheckSight | `V12` | blockmap line walk (`P_PathTraverse` + `PTR_SightTraverse`) → BSP walk | **yes** |
-| S11 | p_spec.c:P_FindNextHighestFloor | `< 1.5` | no higher neighbour → return 0 (instead of `currentheight`) | **yes** |
-| S12 | p_spec.c:P_CrossSpecialLine | `V12` | specials > 98 except 104 ignored; missiles not filtered → v1.5+ missile filter | **yes** |
-| S13 | p_spec.c:P_SpawnSpecials | `> 1.2` | sector type 17 spawns a fire flicker → nothing (special stays 17) | **yes** |
-| S14 | p_floor.c:EV_DoFloor turboLower | `V12` | always `+8` → `+8` only if HFS ≠ floor | **yes** |
-| S15 | p_floor.c:EV_DoFloor lowerAndChange | `< 1.5` | first two-sided neighbour supplies texture and special → only a neighbour whose floor == dest | **yes** |
-| S16 | p_plats.c:T_PlatRaise | `> 1.2` | raiseToNearestAndChange removed at the top → stays active forever | **yes** |
-| S17 | g_game.c:G_InitNew | `ULT` | episode 0 → 4, no other clamp → clamp episode to 1..3 | **yes** (which map) |
-| S18 | p_telept.c:EV_Teleport | `!= exe_final` | `thing.z := thing.floorz` → z unchanged | **yes** |
-| S19 | d_main.c:D_DoAdvanceDemo | `== exe_ultimate or == exe_final` | 7-step loop (plays DEMO4) → 6-step loop | flow (no hash) |
-| S20 | g_game.c:G_DoCompleted | `== exe_chex` (non-commercial) | map 5 ends the episode (victory) → map 8 ends it; map 9 sets didsecret | **yes** |
-| S21 | g_game.c:G_DoPlayDemo | `V12` | accept version bytes 0..4 (7-byte header) as well as 109 → only `G_VanillaVersionCode()` | **yes** (header) |
-| S22 | g_game.c:G_BeginRecording | `> 1.2` | 13-byte header with version byte → 7-byte header without one | rec only |
-| S23 | g_game.c:G_VanillaVersionCode | per version | 1.666 → 106, 1.7 → 107, 1.8 → 108, every other version → 109 | **yes** (S21) |
-| S24 | d_main.c:InitGameVersion | `<= 1.2` | `deathmatch` 2 becomes 1 | **yes** |
-| S25 | d_main.c:InitGameVersion | `< ultimate` | retail → registered | flow (menus, ch01 `gamemode` tests) |
-| S26 | d_main.c:InitGameVersion | `< final` | tnt/plutonia mission → doom2 | UI (names, texts) |
-| D1 | d_main.c:LoadIwadDeh | `== exe_hacx` | load the IWAD DEHACKED (fatal if missing) | **yes** (tables) |
-| D2 | d_main.c:LoadIwadDeh | `== exe_chex` | load `chex.deh` next to the IWAD (fatal if missing) | **yes** (tables) |
-| D3 | d_main.c:LoadIwadDeh | `V12` | load `doom12.deh` next to the IWAD (fatal if missing) | **yes** (tables) |
-| N1 | p_floor.c:T_MoveFloor | `> 1.2` | `sfx_pstop` when a floor finishes → silent | no |
-| N2 | p_inter.c:P_TouchSpecialThing | `> 1.2` | soulsphere, megasphere, invulnerability, berserk, invisibility, suit, computer map and visor play `sfx_getpow` → `sfx_itemup` (8 sites) | no |
-| N3 | p_spec.c:P_SpawnSpecials | `V12` | scroller limit 66 → 64 (fatal error above it in Chocolate) | no (limit) |
-| N4 | g_game.c:G_DoLoadLevel | commercial and (`final2` or `chex`) | sky set from gamemap on every level load → only in G_InitNew (ch13 #11) | no |
-| N5 | g_game.c:G_DoCompleted | chex, episode 1, map < 6 | par from `chexpars` | no |
+| 16.5.1 | charging object hits the floor | from Ultimate on | reverse the vertical momentum before landing | after landing |
+| 16.5.2 | last boss outside Doom II | from Ultimate on | a fixed boss per episode | any boss on map 8 |
+| 16.5.3 | melee reach | 1.2 | 64 units | 44 units + radius of the victim's type |
+| 16.5.4 | loyalty | 1.2 | always goes down by 1 | ends at once when the target is gone |
+| 16.5.5 | demon's bite | 1.2 | no reach check, hits like a bullet | reach check, direct damage |
+| 16.5.6 | revenge | 1.2 | a monster can turn on itself | not on itself |
+| 16.5.7 | dropped items | Chex Quest | none | by type |
+| 16.5.8 | crushed corpse | 1.2 | stays solid | becomes passable |
+| 16.5.9 | sight | 1.2 | through the blocks | through the map's tree of areas |
+| 16.5.10 | next higher floor, if there is none | 1.2 | height 0 | the sector's own height |
+| 16.5.11 | crossing special lines | 1.2 | no specials above 98 except 104; missiles count | six kinds of missile don't count |
+| 16.5.12 | sector special 17 | 1.2 | does nothing at the start | flickers like fire |
+| 16.5.13 | two kinds of lowering floor | 1.2 | other goal, other neighbor | chapter 08 |
+| 16.5.14 | lift that changes its flat | 1.2 | never ends | ends at the top |
+| 16.5.15 | teleport | Final Doom, first release | keeps the height | placed on the floor |
+| 16.5.16 | end of an episode | Chex Quest | also after map 5 | after map 8 |
+| 16.5.17 | episode of a new game | from Ultimate on | 0 becomes 4 | limited to 1 to 3 |
+| 16.5.18 | recordings | 1.2 | short header | 13-byte header with version number |
+| 16.5.19 | title sequence | Ultimate; Final Doom, first release | 7 steps | 6 steps |
 
-### UI, sound and rendering (none affect sync)
+Differences in picture and sound only are in §16.6.
 
-| ID | file:function | condition | behaviour |
-|---|---|---|---|
-| U1 | am_map.c:AM_Responder | `!deathmatch or <= 1.8` | `iddt` works in the automap (1.9+: not in deathmatch) |
-| U2 | hu_stuff.c:HU_Start | doom2 and `<= 1.9` and map ≥ 33 | empty level name (Final Doom exes read past the array) |
-| U3 | hu_stuff.c:HU_Start | doom and `chex` | level name `HU_TITLE_CHEX` |
-| U4 | hu_stuff.c:HU_Ticker | not commercial and `> 1.2` | chat message sound `sfx_tink` (1.2: none; commercial: `sfx_radio`) |
-| U5 | st_stuff.c:ST_Responder (idmus) | commercial or `< ultimate` | Doom II music numbering for `idmus` (v1.9 bug); `> 35` gives "IMPOSSIBLE SELECTION" only if `>= 1.8` |
-| U6 | st_stuff.c:ST_Responder (idclev) | `chex` | clamp to E1, map ≤ 5 |
-| U7 | st_stuff.c:ST_Responder (idclev) | episode 4 and `< ultimate` | rejected |
-| U8 | st_stuff.c:ST_doPaletteStuff | `chex` | red pain palettes replaced by the radiation palette |
-| U9 | st_lib.c:STlib_drawNum | `< 1.5` | negative numbers not drawn, and no "1994" special case |
-| U10 | m_menu.c:M_NewGame | commercial or `chex` | skip the episode menu |
-| U11 | m_menu.c:M_Responder (F1) | `ULT` | help opens ReadDef2 (one page) instead of ReadDef1 |
-| U12 | m_menu.c:M_Init | `ULT` | main-menu "Read This" goes to page 2 directly |
-| U13 | m_menu.c:M_Init | final/final2 | ReadDef2 draws the commercial help |
-| U14 | m_menu.c:M_Init | `< ultimate` / `chex` | episode menu has 3 items / 1 item |
-| U15 | wi_stuff.c:WI_loadUnloadData | `ULT` and episode 4 | background `INTERPIC` |
-| U16 | wi_stuff.c:WI_initVariables | `< ultimate` | `wbs.epsd > 2` is reduced by 3 |
-| U17 | f_finale.c:F_StartFinale | `chex` | Doom 1 text screens trigger on map 5 |
-| U18 | f_finale.c:F_ArtScreenDrawer | `ULT` | episode 1 end picture `CREDIT` (else `HELP2`) |
-| U19 | d_main.c:D_DoAdvanceDemo | `ULT`, non-commercial | step 4 page `CREDIT` (else `HELP2`) |
-| U20 | r_things.c:R_InitSpriteDefs | `> 1.2` and modifiedgame | sprite lumps resolved by name (PWAD replacements) |
-| U21 | s_sound.c:S_Init | `1.666` | OPL driver variant |
+## 16.5 Rules that affect the game state
 
-**Count:** 24 `gameversion` branches can change game state during demo playback:
-S1–S18, S20, S21 (with S23, which supplies its comparison value), S24 and D1–D3. Two
-more affect only game flow outside a demo: S19 (attract loop) and S25 (mode demotion).
-§16.6's two findings are not version branches.
+### 16.5.1 Charging object hits the floor (chapter 04)
 
-### `gamemode` / `gamemission` branches (all already in chapters 01–08)
+This applies to any object with the flag charging that, in its vertical movement, ends at or below its floor below.
 
-These were checked against Chocolate and agree with the existing chapters:
-- `P_LoadThings` Doom II-only types plus the `break` (ch04);
-- `P_CheckAmmo` and the weapon change rules for shareware and commercial (ch07);
-- megasphere only in commercial (ch07);
-- `A_PlayerScream` `sfx_pdiehi` (ch06);
-- A_BossDeath's commercial part (ch06);
-- P_InitSwitchList episode 1/2/3 (ch13 #10);
-- G_DoCompleted, G_WorldDone, G_SecretExitLevel and par times (ch01);
-- `P_SetupLevel` map lump names (ch03);
-- sliding doors (Doom II only, never triggered by any line special).
+- **From Ultimate Doom on**, its vertical momentum is reversed first, and the ordinary landing follows. So a falling lost soul bounces: its momentum
+  now points up, and landing leaves it alone. If the momentum pointed up before, it now points down, and landing sets it to 0.
+- **Before**, the ordinary landing comes first, and the momentum is reversed afterwards. So a falling lost soul ends with momentum 0. If the momentum
+  pointed up, for example because a rising floor caught up with it, it now points **down**. An original mistake that must be kept.
 
-`WeaponSelectable` in g_game.c (super shotgun not in doom, plasma/BFG not in shareware)
-belongs to Chocolate's next/previous-weapon keys. It only builds input and never runs
-during demo playback.
+"Ordinary landing" is everything chapter 04 says about an object with downward momentum that reaches the floor, and placing it on the floor. The explosion of a
+missile comes after both. Hitting the ceiling is the same in every version.
 
----
-
-## 16.5 Exact rules for the sync-relevant branches
-
-### 16.5.1 S1 — P_ZMovement, lost soul floor bounce
-
-Replaces the floor-hit block of chapter 04 `P_ZMovement`. The ceiling block is the same in
-every version: `if MF_SKULLFLY: momz := -momz`, after `momz` has been clipped to ≤ 0.
-
-```
-correct_lost_soul_bounce := (gameversion >= exe_ultimate)
-...
-if mo.z <= mo.floorz:                                    // hit the floor
-    if correct_lost_soul_bounce and (mo.flags & MF_SKULLFLY):
-        mo.momz := -mo.momz                              // Ultimate/Final/Chex: real bounce
-    if mo.momz < 0:
-        if mo.player and mo.momz < -GRAVITY*8:
-            mo.player.deltaviewheight := mo.momz >> 3
-            S_StartSound(mo, sfx_oof)
-        mo.momz := 0
-    mo.z := mo.floorz
-    if !correct_lost_soul_bounce and (mo.flags & MF_SKULLFLY):
-        mo.momz := -mo.momz                              // v1.2–v1.9, Hacx
-    if (mo.flags & MF_MISSILE) and !(mo.flags & MF_NOCLIP):
-        P_ExplodeMissile(mo); return
-else if !(mo.flags & MF_NOGRAVITY): ... (unchanged)
-```
-
-Effect for v1.9 (freedoom2): a charging soul that falls onto the floor ends with
-`momz = 0` (−0). A soul whose `momz ≥ 0` but which is at or below the floor (a rising floor
-caught it, or it was flying level) gets `momz := -momz`. A positive value therefore turns
-negative. This is the "raising floor reverses momentum" bug. The same applies to any mobj
-with `MF_SKULLFLY`.
-
-### 16.5.2 S2 — last boss outside Doom II (chapter 06 §7.1)
+### 16.5.2 Last boss outside Doom II (chapter 06 §7.1)
 
 Only the choice of which boss counts depends on the version. The other conditions and what happens
 afterwards are as in chapter 06, and so is all of Doom II.
@@ -316,341 +168,180 @@ afterwards are as in chapter 06, and so is all of Doom II.
 - Before: any boss type counts on map 8 of any episode, except that a baron counts only in episode 1.
   On other maps nothing happens.
 
-"Boss" here means any type whose death states name the action `A_BossDeath`: mancubus, baron,
-spider, arachnotron and cyberdemon. Before Ultimate, a cyberdemon dying on E1M8 runs the
-episode 1 action (lower tag 666), and a mancubus dying on E3M8 ends the level. Both need all others of
-their kind to be dead.
+"Boss" here means any type whose death states have the action `last boss`: mancubus, baron,
+spider mastermind, arachnotron and cyberdemon. Before Ultimate Doom, a cyberdemon dying on E1M8 lowers the floors with tag 666 like a
+baron, and a mancubus dying on E3M8 ends the level. Both need all others of their kind to be dead.
 
-### 16.5.3 S3 — melee reach (chapter 06 §3.1)
+### 16.5.3 Melee reach (chapter 06 §3.1)
 
-Before v1.5 the limit is 64 units for every victim. From v1.5 on it is 44 units plus the radius of the
+Before version 1.5 the limit is 64 units for every victim. From 1.5 on it is 44 units plus the radius of the
 victim's type. Everything else in the rule is the same.
 
-### 16.5.4 S4 — loyalty to a target (chapter 06 §5 step 2)
+### 16.5.4 Loyalty to a target (chapter 06 §5 step 2)
 
-In v1.2 a threshold that is not 0 always goes down by 1. Later versions set it to 0 when the target is
+In version 1.2 a loyalty that is not 0 always goes down by 1. Later versions set it to 0 when the target is
 missing or has no health.
 
-### 16.5.5 S5 and S6 — bite of the demon and spectre (chapter 06 §6.3)
+### 16.5.5 Bite of the demon and spectre (chapter 06 §6.3)
 
-- Before v1.5 there is no reach check: the damage roll (10 × 4) always makes its draw.
-- In v1.2 the bite is then fired like a bullet (chapter 05) along the demon's angle, with slope 0, a range of
+- Before version 1.5 there is no reach check: the damage roll (roll 10 × 4) always makes its draw.
+- In version 1.2 the bite is then fired like a bullet (chapter 05) along the demon's angle, with slope 0, a range of
   64 units and the rolled damage. Later versions deal the damage to the target directly.
 
-### 16.5.6 S7 — P_DamageMobj retarget
+### 16.5.6 Revenge on oneself (chapter 07)
 
-```
-if (target.threshold == 0 or target.type == MT_VILE)
-   and source != null
-   and (source != target or gameversion < exe_doom_1_5)
-   and source.type != MT_VILE:
-    target.target := source; target.threshold := BASETHRESHOLD
-    if target.state == &states[target.info.spawnstate] and target.info.seestate != S_NULL:
-        P_SetMobjState(target, target.info.seestate)
-```
+A hurt monster that survives can take its attacker as its target. From version 1.5 on it never does so if it is itself the attacker, for example
+when a barrel that it shot hurts it. In version 1.2 it does, under the same conditions as for any other attacker, with everything that follows from it.
 
-### 16.5.7 S8 — P_KillMobj item drop
+### 16.5.7 Dropped items (chapter 07)
 
-After `target.tics -= P_Random() & 3` and the `tics < 1` clamp: `if gameversion == exe_chex:
-return`. No drop happens, so its `P_SpawnMobj` (and that mobj's lastlook `[RNG]`) is skipped.
+In Chex Quest a dying monster leaves no item. Its death rule ends just before that, so the draw for creating the item doesn't happen either.
 
-### 16.5.8 S9 — PIT_ChangeSector corpse
+### 16.5.8 Crushed corpses (chapter 05)
 
-```
-if thing.health <= 0:
-    P_SetMobjState(thing, S_GIBS)
-    if gameversion > exe_doom_1_2: thing.flags &= ~MF_SOLID
-    thing.height := 0; thing.radius := 0
-    return true
-```
+When a corpse is crushed to remains, it normally stops being solid. In version 1.2 it stays as solid as it was. Its radius
+and height become 0 in every version.
 
-### 16.5.9 S10 — P_CheckSight in v1.2
+### 16.5.9 Sight in version 1.2 (chapter 05)
 
-The REJECT test, `sightcounts`, `validcount++`, `sightzstart`, `topslope` and
-`bottomslope` are the same as in chapter 05. Then:
+The check against the sight table, the eye height of the viewer (three quarters of its height) and the two slopes to the top and bottom of the other object are the
+same as in later versions. What follows is different. The line of sight goes through the blocks by the rule for traces in chapter 05, from the center of the
+viewer to the center of the other object, with all details of that rule: the start moved off a block border, at most 64 blocks, every line once.
 
-```
-if gameversion <= exe_doom_1_2:
-    return P_PathTraverse(t1.x, t1.y, t2.x, t2.y, PT_EARLYOUT | PT_COMPATADDLINES, PTR_SightTraverse)
-(else: strace/t2x/t2y setup and P_CrossBSPNode(numnodes-1) as in chapter 05)
-```
+**Collecting.** For each line in a block, in order:
 
-`P_PathTraverse` is chapter 05's routine, including its own `validcount++`, the `+FRACUNIT`
-nudges and the 64-step block walk. The difference is that, for flag `PT_COMPATADDLINES`,
-each block runs `P_BlockLinesIterator(mapx, mapy, PIT_CompatAddLineIntercepts)` (after the
-`PT_ADDLINES` and `PT_ADDTHINGS` calls, neither of which is set here). It then calls
-`P_TraverseIntercepts(PTR_SightTraverse, FRACUNIT)`.
+1. The line is crossed only if its two points lie on different sides of the trace, **and** the two ends of the trace lie on different sides of the
+   line. Both tests use the side test for long traces of chapter 05, also for short ones. A line that isn't crossed is skipped.
+2. If the line has no second sector, the view is blocked, and the check ends at once with "can't see". The two-sided flag doesn't matter.
+3. Otherwise the crossing is noted with its position along the trace (0 at the start, 1 at the end). Positions below 0 are noted too. The rule for more than 128 crossings
+   applies (chapter 05).
 
-```
-PIT_CompatAddLineIntercepts(ld):
-    s1 := P_PointOnDivlineSide(ld.v1.x, ld.v1.y, &trace)
-    s2 := P_PointOnDivlineSide(ld.v2.x, ld.v2.y, &trace)
-    if s1 == s2: return true
-    P_MakeDivline(ld, &dl)
-    s1 := P_PointOnDivlineSide(trace.x, trace.y, &dl)
-    s2 := P_PointOnDivlineSide(trace.x + trace.dx, trace.y + trace.dy, &dl)
-    if s1 == s2: return true
-    frac := P_InterceptVector(&trace, &dl)
-    if ld.backsector == null: return false              // one-sided: blocked, stop
-    append intercept {frac, isaline=true, line=ld}       // with intercepts-overrun emulation (ch05)
-    return true
+**Checking.** When all blocks are done, take the crossings with positions up to 1 in order of position, the lowest first, and of equal ones
+the one noted first. For each:
 
-PTR_SightTraverse(in):
-    li := in.d.line
-    P_LineOpening(li)                                    // sets opentop/openbottom/... globals
-    if openbottom >= opentop: return false
-    if li.frontsector.floorheight != li.backsector.floorheight:
-        slope := FixedDiv(openbottom - sightzstart, in.frac)
-        if slope > bottomslope: bottomslope := slope
-    if li.frontsector.ceilingheight != li.backsector.ceilingheight:
-        slope := FixedDiv(opentop - sightzstart, in.frac)
-        if slope < topslope: topslope := slope
-    if topslope <= bottomslope: return false
-    return true
-```
+1. If the line's opening is not higher than 0, the view is blocked.
+2. If the two floors differ in height: the slope from the viewer's eye to the bottom of the opening is (bottom − eye height) divided by the position, in
+   fixed-point. If it is above the lower slope, it replaces it.
+3. If the two ceilings differ in height: the slope to the top of the opening, calculated in the same way, replaces the upper slope if it is below it.
+4. If the upper slope is now not above the lower one, the view is blocked.
 
-Note that `frac` is not range-checked: lines behind the start are added too.
-`P_PathTraverse` returns false if any iterator or traverser returned false. So "visible"
-means the walk completed.
+If nothing blocks, the viewer sees the other object.
 
-### 16.5.10 S11 — P_FindNextHighestFloor with an empty list
+### 16.5.10 Next higher floor (chapter 08)
 
-This applies after the list collection of ch13 #9: `if h == 0: return (gameversion <
-exe_doom_1_5) ? 0 : currentheight`. Chocolate's `last_height_0` is a non-static local
-initialised to 0 on every call, so the v1.2 result is always 0.
+If no neighbor has a higher floor, version 1.2 uses height 0 as the next higher floor. Later versions use the sector's own floor height.
 
-### 16.5.11 S12 — P_CrossSpecialLine entry filter
+### 16.5.11 Crossing special lines (chapter 08)
 
-```
-if gameversion <= exe_doom_1_2:
-    if line.special > 98 and line.special != 104: return
-else:
-    if thing.player == null and thing.type in
-       {MT_ROCKET, MT_PLASMA, MT_BFG, MT_TROOPSHOT, MT_HEADSHOT, MT_BRUISERSHOT}: return
-if thing.player == null:
-    if line.special not in {39, 97, 125, 126, 4, 10, 88}: return
-(switch on line.special as chapter 08 §6.1)
-```
+- **Version 1.2:** a line whose special is above 98 does nothing when crossed, whoever crosses it, except special 104.
+- **Later versions:** nothing happens if what crosses isn't a player's body and is of one of these types: rocket, plasma shot, BFG shot,
+  imp shot, cacodemon shot, baron shot. Other missiles count like monsters.
 
-In v1.2 a missile can trigger 4, 10 and 88 (teleports reject missiles themselves).
+Then, in all versions, objects that aren't players' bodies trigger only the specials that chapter 08 allows for them (4, 10, 39, 88, 97, 125, 126). So in version 1.2
+any missile opens the door of special 4 and lowers the lifts of 10 and 88. Teleports never move missiles, but a missile uses up the
+teleport that works only once (39).
 
-### 16.5.12 S13 — P_SpawnSpecials sector type 17
+### 16.5.12 Sector special 17 (chapter 08)
 
-`case 17: if gameversion > exe_doom_1_2: P_SpawnFireFlicker(sector)`. In v1.2 no thinker is
-created and `special` stays 17. A player standing on that floor then reaches the `default`
-of `P_PlayerInSpecialSector`, which is a fatal error ("unknown special 17").
+In version 1.2 a sector with special 17 doesn't flicker: no mover is created, and the sector keeps the number. A player who
+stands on its floor then causes the fatal error for an unknown sector special.
 
-### 16.5.13 S14 and S15 — EV_DoFloor
+### 16.5.13 Two kinds of lowering floor (chapter 08)
 
-```
-turboLower:
-    direction := -1; speed := FLOORSPEED*4; floordestheight := HFS(sec)
-    if gameversion <= exe_doom_1_2 or floordestheight != sec.floorheight:
-        floordestheight += 8*FRACUNIT
-lowerAndChange (loop of chapter 08 §8.2, with the test changed):
-    ...
-        if gameversion < exe_doom_1_5 or sec.floorheight == floor.floordestheight:
-            floor.texture := sec.floorpic; floor.newspecial := sec.special; break
-```
+- **Fast lowering to just above the highest neighbor floor** (line specials 36, 70, 71 and 98). Version 1.2 always adds 8 units to the height of the highest
+  neighbor floor. Later versions add them only if that height differs from the sector's own floor height.
+- **Lowering that takes over a neighbor's flat and special** (37 and 84). Later versions take both from the first neighbor, in the order of the
+  sector's lines, whose floor is at the goal height. Version 1.2 takes them from the neighbor at the first two-sided line, whatever its height.
 
-### 16.5.14 S16 — T_PlatRaise, raiseToNearestAndChange
+### 16.5.14 Lift that rises to the next floor and changes its flat (chapter 08)
 
-In the `up` case on `pastdest`, `count := wait; status := waiting; sound sfx_pstop`, then:
+This is the lift of line specials 20, 22, 47, 68 and 95. From version 1.5 on it ends when it has reached the top.
 
-```
-switch plat.type:
-  blazeDWUS, downWaitUpStay, raiseAndChange: P_RemoveActivePlat(plat)
-  raiseToNearestAndChange: if gameversion > exe_doom_1_2: P_RemoveActivePlat(plat)
-```
+In version 1.2 it doesn't end. At the top it plays its stop sound once and waits, with a wait of 0. The remaining wait goes down by 1 in each following tic, to −1, −2 and so on,
+and the lift would start again only when it is exactly 0 after that, which takes 2³² tics. So it stays in the list of lifts forever,
+and the sector counts as moving: no other floor, ceiling, door or lift can start there.
 
-In v1.2 the plat stays in the thinker list and in `activeplats`, and
-`sector.specialdata` stays set, so the sector can never move again. Its `wait` is 0, so
-`count` becomes 0. The waiting case `if --count == 0` then counts down from −1 through the
-whole int range, about 2³² tics, which in practice is forever.
+### 16.5.15 Teleport (chapter 08)
 
-### 16.5.15 S18 — EV_Teleport
+After a successful teleport, the object is placed on its new floor below. Only the first release of Final Doom leaves its height unchanged. A
+player's eye height and the height of the fog at the destination are then taken from this unchanged height. Everything else is the same.
 
-```
-if !P_TeleportMove(thing, m.x, m.y): return 0
-if gameversion != exe_final: thing.z := thing.floorz
-if thing.player: thing.player.viewz := thing.z + thing.player.viewheight
-fog at (oldx, oldy, oldz); fog at destination + 20·angle, z = thing.z   (uses the possibly unchanged z)
-```
+### 16.5.16 End of an episode (chapter 01)
 
-### 16.5.16 S20 — G_DoCompleted (non-commercial)
+Outside Doom II, finishing map 8 ends the episode and starts the finale, and finishing map 9 marks the secret level as visited for all four player numbers. In Chex
+Quest, map 5 ends the episode too.
 
-```
-if gamemode != commercial:
-    if gameversion == exe_chex:
-        if gamemap == 5: gameaction := ga_victory; return
-    else:
-        if gamemap == 8: gameaction := ga_victory; return
-        if gamemap == 9: for i in 0..3: players[i].didsecret := true
-// (Chocolate then repeats the map 8 / map 9 tests unconditionally — so even Chex ends on map 8)
-```
+### 16.5.17 Episode and map of a new game (chapter 01)
 
-### 16.5.17 S17 — G_InitNew episode handling (replaces chapter 01 §7.1 lines 3–6)
+Every new game corrects the wanted numbers in this order, also when a recording, a cheat or `-warp` starts it:
 
-```
-if skill > sk_nightmare: skill := sk_nightmare
-if gameversion >= exe_ultimate:
-    if episode == 0: episode := 4                 // no other clamping at all
-else:
-    if episode < 1: episode := 1
-    if episode > 3: episode := 3
-if episode > 1 and gamemode == shareware: episode := 1
-if map < 1: map := 1
-if map > 9 and gamemode != commercial: map := 9
-```
+1. A skill above nightmare becomes nightmare.
+2. From Ultimate Doom on, episode 0 becomes 4, and no other episode is changed. Before, an episode below 1 becomes 1 and one above 3 becomes 3.
+3. In the shareware edition an episode above 1 becomes 1.
+4. A map below 1 becomes 1. Outside Doom II a map above 9 becomes 9.
 
-The linuxdoom `gamemode`-based clamp (min 1, retail max 4, shareware max 1, else max 3) is
-**not** in the DOS executables. For Doom II demos (episode byte 1) all versions agree. For
-Ultimate, an episode byte of 5 or more is passed through unchanged. The map then loads as
-`E5My`, and its lump must exist, or the result is a fatal error.
+So from Ultimate Doom on, an episode of 5 or more stays, and the game looks for a map such as `E5M1`. A missing map is a fatal error.
 
-### 16.5.18 S21, S23 — G_DoPlayDemo version check
+### 16.5.18 Recordings (chapter 12)
 
-```
-v := byte 0
-olddemo := (v in 0..4)                     // pre-v1.4: no version byte; byte 0 is the skill
-if olddemo: rewind one byte
-if v == 111 and -longtics-style playback allowed: longtics := true   (non-vanilla, out of scope)
-else if v != G_VanillaVersionCode() and !(gameversion <= exe_doom_1_2 and olddemo):
-    fatal "Demo is from a different game version! (read v, should be code)"
-skill, episode, map := next 3 bytes
-if !olddemo: deathmatch, respawnparm, fastparm, nomonsters, consoleplayer := next 5 bytes
-else:        all five := 0
-playeringame[0..3] := next 4 bytes
-```
+**Playing.** The first byte of a recording is its version number, if it is above 4. A first byte from 0 to 4 is the skill, and the recording
+has the **short header** of version 1.2.
 
-`G_VanillaVersionCode()` is 106 for 1.666, 107 for 1.7, 108 for 1.8, and **109 for every
-other version** (1.2, 1.5, 1.9, hacx, ultimate, final, final2, chex). So with
-`exe_doom_1_2` both old demos and 109 demos play. Byte 110 (linuxdoom) is **rejected** by
-the reference.
+- A recording with a version number plays only if the number is the one of the emulated version (§16.1).
+- A recording with a short header plays only in version 1.2.
+- Anything else is a fatal error that names the number read and the one expected ("Demo is from a different game version!"). That includes 110,
+  the number of the published source, and 111, an unofficial format with finer turning.
 
-### 16.5.19 S19 — D_DoAdvanceDemo
+| Header | Bytes |
+|---|---|
+| normal, 13 bytes | version number, skill, episode, map, deathmatch, respawning monsters, fast monsters, no monsters, number of the viewed player, then for players 0 to 3 whether they are in the game |
+| short, 7 bytes | skill, episode, map, then for players 0 to 3 whether they are in the game |
 
-```
-demosequence := (demosequence + 1) % ((gameversion == exe_ultimate or gameversion == exe_final) ? 7 : 6)
-```
+With a short header the five missing values are 0.
 
-The keys are `exe_ultimate` and `exe_final`. It does **not** depend on `gamemode == retail`,
-and final2 and chex use 6. `exe_final` with a TNT or Plutonia IWAD therefore reaches
-`demo4`, which those IWADs lack, so the reference stops with a fatal error. Freedoom:
-freedoom1 runs 7 steps (DEMO4 is played) and freedoom2 runs 6 (DEMO4 is never played in the
-attract loop).
+**Recording.** Version 1.2 writes the short header. All others write the normal one with their version number.
 
-### 16.5.20 S24, S25 — startup adjustments
+### 16.5.19 Title sequence (chapter 01)
 
-These are listed in §16.2.3. `deathmatch := 1` for an `-altdeath` start under v1.2. Old demo
-headers force `deathmatch := 0` in any case.
+The sequence of title pages and recordings has 7 steps in Ultimate Doom and in the first release of Final Doom, where the last step plays `DEMO4`. In all other
+versions it has 6 steps and never plays `DEMO4`. This depends on the version, not on the edition. TNT and Plutonia have no `DEMO4`, so the first release of Final
+Doom stops there with a fatal error.
 
-### 16.5.21 D1–D3 — required patches
+## 16.6 Differences in picture and sound
 
-For Hacx, Chex and v1.2 the reference applies a full DeHackEd patch before play. It changes
-`states`, `mobjinfo` and similar tables. Without that file those versions cannot be
-emulated, so treat them as unsupported unless the patch is supplied.
+None of these changes the game state. "Otherwise" means all other versions.
 
----
+| Subject | Versions | What they do | Otherwise |
+|---|---|---|---|
+| Floor that reaches its goal | 1.2 | no stop sound | `pstop`. Lifts play it in every version |
+| Picking up a soul sphere, megasphere, invulnerability, berserk, partial invisibility, radiation suit, computer map or light visor | 1.2 | `itemup` | `getpow` |
+| More scrolling walls than the limit | 1.2 | fatal error above 66 | fatal error above 64 |
+| Sky in Doom II | Final Doom, later release; Chex Quest | chosen again at the start of every level: sky 1 below MAP12, sky 2 below MAP21, otherwise sky 3 | chosen only when a new game starts or a saved one is loaded |
+| Par times | Chex Quest | 120, 360, 480, 200 and 360 seconds for maps 1 to 5 of episode 1 | chapter 10 |
+| Automap cheat `iddt` in deathmatch | up to 1.8 | works | doesn't work |
+| Level name in the automap, game Doom II, from MAP33 on | up to 1.9 | empty | goes on with the names of Plutonia, then TNT |
+| Level name in the automap | Chex Quest | from its own list | by game |
+| Arrival of a chat message outside Doom II | 1.2 | no sound | `tink`. Doom II plays `radio` in every version |
+| Music cheat `idmus` outside Doom II | before Ultimate | counts through the songs of Doom II: the two digits are read as a number from 1, starting at `runnin`. An original mistake that must be kept | the digits are episode and map |
+| Music cheat with the numbering of Doom II | before 1.8 | no check for numbers that are too high | above 35: the message that it is impossible, and no change |
+| Level cheat `idclev` | Chex Quest | an episode above 1 becomes 1, a map above 5 becomes 5 | chapter 01 |
+| Level cheat to episode 4 | before Ultimate | ignored | accepted |
+| Red tint when hurt or berserk | Chex Quest | the green palette of the radiation suit instead | red palettes |
+| Numbers in the status bar | 1.2 | a number below 0 isn't drawn; 1994 is drawn | drawn with a minus sign; 1994 isn't drawn |
+| New game in the menu | Chex Quest | skips the choice of the episode, as Doom II does | the choice appears outside Doom II |
+| Choice of the episode | before Ultimate | 3 episodes | 4 episodes |
+| Help key, and "Read This" in the main menu | from Ultimate on | open the last help page directly. It is `HELP1`, in both releases of Final Doom `HELP` | two pages, `HELP2` then `HELP1`. In Doom II the help key shows `HELP` only |
+| Intermission after a level of episode 4 | from Ultimate on | background `INTERPIC` | an episode number above 3 counts as 3 less, for the background, the map and the level names |
+| Text at the end of an episode | Chex Quest | appears after map 5 | after map 8 |
+| Last picture of episode 1 | from Ultimate on | `CREDIT` | `HELP2` |
+| Step 4 of the title sequence outside Doom II, counted from 0 | from Ultimate on | `CREDIT` | `HELP2` |
+| Sprites, if files were added | 1.2 | every sprite lump is used as it is found | for the first picture named in a lump's name, the last lump with the same name counts. The second, mirrored one uses the lump as found (chapter 09) |
+| Music chip | 1.666 | an older way of driving it, which differs between Doom and Doom II | that of version 1.9 (chapter 11) |
 
-## 16.6 Two confirmed findings (not version branches; all versions)
+## 16.7 Verification
 
-### 16.6.1 Stair floors: `type = lowerFloor`, `crush = 10`
-
-`EV_BuildStairs` (chapter 08 §8.3) sets these on **every** step it creates, the first and
-each later one:
-
-```
-floor.type  := lowerFloor             // = 0
-floor.crush := 10                     // STAIRS_UNINITIALIZED_CRUSH_FIELD_VALUE
-```
-
-The original left `crush` uninitialized. Chocolate stores 10, "not 0 and not 1", to imitate
-that. `texture` and `newspecial` are never set; the reference allocates level-special
-thinkers zero-filled (ch08 §17), so they are 0. `crush` is an `int` (Chocolate's `boolean` is `int`), so 10 stays
-10. `T_MoveFloor` passes it to `T_MovePlane(sector, speed, dest, crush=10, 0, direction=+1)`,
-with these exact semantics:
-
-- **Every** `P_ChangeSector(sector, 10)` call sets `crushchange := 10`, which is true. Each
-  call can therefore crush: for every shootable thing that does not fit, if `!(leveltime & 3)`,
-  `P_DamageMobj(thing, NULL, NULL, 10)` and a blood spawn with 4 `P_Random`s (chapter 08 §3).
-  Corpses still become gibs and dropped items are still removed, as with any mover.
-- **Normal step** (`floorheight + speed <= dest`): raise by `speed`, then call
-  `P_ChangeSector`. If that returns true (something does not fit): `crush == true` means
-  `10 == 1`, which is **false**. So the step **backs off**: `floorheight := lastpos`, a second
-  `P_ChangeSector(sector, 10)` (which may also damage), and `return crushed`. `T_MoveFloor`
-  ignores `crushed`, so the step tries again next tic. A blocked stair therefore pushes
-  every tic and deals damage every 4th tic, but never moves through the thing.
-- **Final step** (`floorheight + speed > dest`): set `floorheight := dest` and call
-  `P_ChangeSector`. If it does not fit, restore `lastpos` and call `P_ChangeSector` again.
-  Either way the result is **`pastdest`**, so the thinker ends (`specialdata := NULL`,
-  `sfx_pstop` if `> 1.2`). A step blocked on its last move stays below its destination
-  forever.
-- Compared with `crush = 0`, the only differences are the damage, the blood and the RNG
-  draws. Compared with `crush = 1`, the difference is that a blocked step backs off instead
-  of keeping the new height.
-
-### 16.6.2 `numspechit` ends at −1
-
-Both special-line loops are the C post-decrement `while (numspechit--)`. The test uses the
-old value and the decrement always happens, so the loop always exits with `numspechit ==
--1`.
-
-```
-P_TryMove (success, thing has neither MF_TELEPORT nor MF_NOCLIP):
-    loop:
-        old := numspechit; numspechit := old - 1
-        if old == 0: break
-        ld := spechit[numspechit]
-        ... (cross test, P_CrossSpecialLine)
-    // numspechit == -1 here
-a monster's blocked step that goes on to use the touched lines (chapter 06 §4.1, case 3): also ends at -1
-  (in cases 1 and 2 the count stays as the attempt left it)
-```
-
-- This holds even when `P_CrossSpecialLine` teleports the thing. `P_TeleportMove` sets
-  `numspechit := 0`, so the next test sees 0 and leaves −1.
-- With `MF_TELEPORT` or `MF_NOCLIP`, the loop is skipped and `numspechit` keeps the count
-  from `P_CheckPosition`.
-- A failed `P_TryMove` leaves the count from `P_CheckPosition`. Then either a monster's blocked step
-  uses the lines (chapter 06 §4.1), or the value stays until the next `P_CheckPosition` / `P_TeleportMove`.
-- Spec 14 hashes `numspechit` at the end of section T as `h_i32`. −1 is hashed as
-  `0xFFFFFFFF`, and it appears after almost every tic in which something moved.
-
----
-
-## 16.7 Checklist for a Freedoom-conforming engine
-
-1. Choose `gameversion` as in §16.2: freedoom1 gives `exe_ultimate`, freedoom2 gives
-   `exe_doom_1_9`. Accept `-gameversion`.
-2. Implement S1 with the version test.
-3. Stairs: `crush = 10`, `type = 0`.
-4. `numspechit` ends at −1.
-5. Use the ≥ 1.5 side of S3–S16, S18 and S21 for both IWADs. Use S2 Ultimate logic, S17
-   Ultimate episode handling and the S19 7-step loop for freedoom1. Use the v1.9 logic for
-   freedoom2.
-
----
-
-## 16.8 Corrections to other chapters
-
-| chapter, section | wrong text | right text |
-|---|---|---|
-| 04, P_ZMovement | `if mo.flags & MF_SKULLFLY: mo.momz := -mo.momz // bounce` unconditionally at the start of the floor-hit block | only if `gameversion >= exe_ultimate`; otherwise negate **after** `mo.z := mo.floorz` (§16.5.1) |
-| 05, P_TryMove pseudocode | `while numspechit > 0: numspechit--` … | `while (numspechit--)` post-decrement; leaves −1 (§16.6.2) |
-| 05, P_TryMove notes | "The loop then ends (`numspechit` is 0; C leaves it at −1, harmless because every user resets it first)" | it ends at −1 in every case, and −1 is hashed (ch14 T); it is not harmless |
-| 06, A_BossDeath | the per-episode switch shown as the only non-commercial rule | that is the `gameversion >= exe_ultimate` rule; before Ultimate use §16.5.2 (any boss on map 8, baron only in E1) |
-| 06, melee reach, loyalty, demon bite | unconditional v1.5+ rules | correct for ≥ 1.5; v1.2 differs (§16.5.3–16.5.5) |
-| 08, §8.3 EV_BuildStairs note | "Stair floors do **not** set `type` or `crush` … Implement them as `crush := false`" | the reference sets `type := lowerFloor (0)` and `crush := 10` on every step; `texture`, `newspecial` = 0 (§16.6.1) |
-| 08, §17 Open issues | "Recommended: zero-initialize … For the stair `crush` field this matches the observed behaviour (stairs do not crush)." | stairs have `crush = 10`: they **do** damage things (10 hp every 4th tic) but back off when blocked |
-| 08, §2 P_FindNextHighestFloor | linuxdoom stop-at-20 rule | ch13 #9 rule (22 entries, 23rd fatal); empty list → `currentheight` (≥ v1.5) or 0 (v1.2) |
-| 08, §5 P_SpawnSpecials item 4 | "`MAXLINEANIMS = 64`, and there is **no bounds check**" | the reference stops with a fatal error above 64 scrollers (66 for v1.2) |
-| 08, §14 EV_Teleport | `thing->z := thing->floorz` unconditional | skipped when `gameversion == exe_final` |
-| 08, §10.1 T_PlatRaise | raiseToNearestAndChange always removed | only if `gameversion > exe_doom_1_2` |
-| 08, §8.2 turboLower / lowerAndChange | v1.5+ rules only | v1.2 rules in §16.5.13 |
-| 01, §7.1 G_InitNew | `if episode < 1: 1; retail ≤ 4; shareware ≤ 1; else ≤ 3` | §16.5.17 (the clamp depends on `gameversion`; Ultimate maps only 0 → 4) |
-| 01, §10.2 D_DoAdvanceDemo | `% (gamemode == retail ? 7 : 6)` | `% ((gameversion == exe_ultimate or exe_final) ? 7 : 6)`; page 4 `CREDIT` if `gameversion >= exe_ultimate` |
-| 01, §3.2 IWAD detection | mode from the file name table | mission from the file name; mode from `E4M1`/`E3M1` lumps (§16.2) |
-| 12, §1.3 and 13 #1 | "should accept 110" | the reference rejects every version byte except `G_VanillaVersionCode()` (109 for 1.9/Ultimate), plus 0–4 only under v1.2 |
-
-Applied to chapters on 2026-12-14.
+- `freedoom1.wad` runs as Ultimate Doom and `freedoom2.wad` as 1.9, also after renaming the files.
+- `freedoom1.wad` with `-gameversion 1.9` offers three episodes and refuses to warp to episode 4 by cheat.
+- With `-gameversion 1.8` the recordings of both files are refused, because their number is 109.
+- Let a lost soul charge down onto a floor. In Ultimate Doom it bounces; in version 1.9 its vertical momentum is 0 afterwards.
+- The title sequence of `freedoom1.wad` plays four recordings, that of `freedoom2.wad` three.
