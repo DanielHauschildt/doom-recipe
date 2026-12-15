@@ -58,7 +58,7 @@ was wiped before this check).
 
 `watch.py <user> <variant>` follows a running build live (view only).
 
-Spec v3 runs, started 2026-12-15 18:43: Fortran (`doombuild9`), Prolog (`doombuild10`), and rebuilds of
+Spec v3 runs, started 2026-12-15 18:33: Fortran (`doombuild9`), Prolog (`doombuild10`), and rebuilds of
 Superhot (`doombuild11`) and Necromancer (`doombuild12`).
 
 None of this removes what the model learned in training.
