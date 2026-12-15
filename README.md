@@ -24,6 +24,7 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `tools/extract_tables.py` | Regenerates `data/` from the GPL source |
 | `tools/reference/` | Builds the reference port (Chocolate Doom + state hash) |
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
+| `gtm/`, `ads/` | Go-to-market plans and ad material. Not part of the spec; large media is in Git LFS |
 | `GOAL.md` | The full task: four builds (Rust, WAT, WGSL/wgpu, Forth), videos, benchmark, self-improving spec loop |
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
