@@ -9,7 +9,12 @@ echo "uncommitted files:"; sudo -n git -c safe.directory='*' -C "$W/$V" status -
 sudo -n git -c safe.directory='*' -C "$W/$V" archive HEAD | tar -C "$A" -xf -
 sudo -n cat "$W/$V-session.jsonl" > "$T/heldout-$V.jsonl"
 sudo -n tar -C "/home/$U/.claude/projects" -czf - . > "$T/heldout-$V-projects.tgz"
-sudo -n cat "$W/$V/target/release/doom-rs" > "$B/bin/heldout-$V"; chmod 755 "$B/bin/heldout-$V"
+if sudo -n test -f "$W/$V/target/release/doom-rs"; then
+  sudo -n cat "$W/$V/target/release/doom-rs" > "$B/bin/heldout-$V"
+else   # other languages: the project folder has an executable doom-<variant>; build there (make), then run it from the copy
+  printf '#!/bin/bash\nexec "%s/doom-%s" "$@"\n' "$(realpath "$A")" "$V" > "$B/bin/heldout-$V"
+fi
+chmod 755 "$B/bin/heldout-$V"
 python3 -I - "$T/heldout-$V.jsonl" <<'PY'
 import json,sys
 for l in open(sys.argv[1]):
@@ -22,4 +27,4 @@ for l in open(sys.argv[1]):
         for k,u in m.items(): print(" ",k,"cache read %.1fM write %.2fM out %.2fM"%(u["cacheReadInputTokens"]/1e6,u["cacheCreationInputTokens"]/1e6,u["outputTokens"]/1e6))
         print(e.get("result"))
 PY
-find "$A/src" -name '*.rs' | xargs cat | wc -l
+echo "lines of code: $(find "$A" -type f \( -name '*.rs' -o -name '*.f90' -o -name '*.pl' -o -name '*.c' \) -print0 | xargs -0 cat | wc -l)"
