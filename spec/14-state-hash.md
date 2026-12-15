@@ -85,6 +85,7 @@ position in two digits.
 ```
 
 The first number is the game clock before this tic: a recording starts at 0. Then come episode and map, and the level clock, which starts at 1.
+Episode and map are always written as `E`*e*`M`*m*, without zeros in front, also in Doom II, whose episode is 1: MAP03 is `E1M3`, MAP23 is `E1M23`.
 
 ## 5. Command line
 
