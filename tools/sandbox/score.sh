@@ -5,6 +5,7 @@ V=$1; L=$2; D=$(cd "$(dirname "$0")/../.." && pwd); RH=$(realpath "$3"); RF=$(re
 X=$(mktemp -d "${TMPDIR:-/tmp}/score-$V.XXXX"); mkdir -p "$D/results/heldout-$V-hashes" "$D/videos/heldout-$V" "$D/videos/compare-heldout-$V"
 one(){ w=$1; d=$2; n=$w-DEMO$d; x=$X/$n; E="-c:v libx264 -threads 6 -preset slow -crf 26 -g 35 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k"; R="-f rawvideo -pix_fmt rgb24 -s 320x200 -r 35"
 timeout 900 "$B" -iwad "$D/iwads/$w.wad" -playdemo DEMO$d -statehash $x.txt -videoout $x.rgb -audioout $x.wav >$x.log 2>&1 </dev/null; r=$?
+if [ $r != 0 ] && grep -q audioout $x.log; then timeout 900 "$B" -iwad "$D/iwads/$w.wad" -playdemo DEMO$d -statehash $x.txt -videoout $x.rgb >$x.log 2>&1 </dev/null; r="$? (no sound support)"; fi
 cp $x.txt "$D/results/heldout-$V-hashes/$w-$d.txt"
 echo "$n exit=$r $(python3 "$D/tools/compare-hashes.py" "$RH/$n.txt" $x.txt 2>&1 | tail -3 | tr '\n' ' ') | $(python3 "$D/tools/compare-frames.py" "$RF/$n.rgb" $x.rgb --diff $x.diff 2>&1 | tail -1)"
 A="-i $x.wav"; [ -s $x.wav ] || A="-f lavfi -i anullsrc=r=11025:cl=stereo -shortest"
