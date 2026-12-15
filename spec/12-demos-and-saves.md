@@ -22,7 +22,7 @@ Both formats store numbers with the lowest byte first, unless a table says other
 | 8 | number of the local player, 0 to 3 |
 | 9 to 12 | for each player 0 to 3: whether the player is in the game |
 
-The **local player** is the one who is controlled on the computer that records or plays (chapter 11).
+The **local player** is the one who is controlled on the computer that records or plays (chapter 00).
 
 ### 1.2 Commands
 
@@ -76,7 +76,7 @@ name, `recorded`.
 The file can end in the middle of a tic with several players. The space is 131072 bytes, or with `-maxdemo <n>` *n* × 1024 bytes.
 
 **What a recording doesn't hold:** cheats, starting a new game, changing the level by cheat and loading a saved game while recording. The game
-changes, but the recording goes on with the same header, so the playback differs from then on. Pausing and saving are buttons and are repeated in the
+changes, but the recording goes on with the same header, so the playback differs from then on. The same happens if the menu is open while a single-player game is recorded: the level stands still, but commands are still written (chapter 01 §3.1). Pausing and saving are buttons and are repeated in the
 playback: it pauses, and it **really writes a saved game**.
 
 ## 3. Playback
@@ -89,7 +89,7 @@ playback: it pauses, and it **really writes a saved game**.
 | `-playdemo <name>` | the program ends |
 | `-timedemo <name>` | the program ends with a time measurement |
 
-For the options, the file *name*, with `.lmp` added if it doesn't end in that, is loaded as an additional lump. If there is no such file, *name* is the name of a lump in the
+For the options, the file *name*, with `.lmp` added if it doesn't end in that (in upper or lower case), is loaded as an additional lump. If there is no such file, *name* is the name of a lump in the
 game files. A missing lump is a fatal error.
 
 A requested playback begins at the start of the next tic, where the game handles requests such as a new game (chapter 01):
@@ -127,7 +127,7 @@ Changing the viewed player (chapter 01) is possible in every playback of a game 
 
 When the marker is read for a player, the playback ends **at that point of the tic**:
 
-- With `-timedemo` the program ends with the message `timed`, the game clock, `gametics in`, the 35ths of a second that passed since the start, `realtics`.
+- With `-timedemo` the program ends with the message `timed`, the game clock, `gametics in`, the 35ths of a second that passed since the recording's level was loaded, `realtics`.
 - Otherwise it is no longer a network game or deathmatch. Players 1 to 3 leave the game, the monster options are off, and the local player is player 0. With
   `-playdemo` the program then ends. In the title cycle the next item follows at the start of the next tic.
 
@@ -236,7 +236,7 @@ stored with each of them.
 
 ### 5.4 Objects
 
-For each object in order of creation: a byte 1, alignment, then 156 bytes. After the last object a byte 0.
+For each object in order of creation: a byte 1, alignment, then 154 bytes. After the last object a byte 0.
 
 | Offset | Content |
 |---|---|
@@ -269,8 +269,9 @@ For each object in order of creation: a byte 1, alignment, then 156 bytes. After
 | 132 | 0 if it isn't a player's body, otherwise player number + 1 |
 | 136 | next player |
 | 140 | the entry of the map from which it was created, 5 × 2 bytes: x, y, angle, thing number, options (chapter 03) |
-| 150 | 2 bytes unused |
-| 152 | unused |
+| 150 | unused |
+
+The last value follows directly on the 10 bytes before it, without alignment.
 
 ### 5.5 Movers
 
@@ -282,7 +283,7 @@ only for ceilings and lifts; the others always run.
 |---|---|---|---|
 | 0 | ceiling | 48 | type, sector, bottom height, top height, speed, crushing, direction, tag, direction before the pause |
 | 1 | door | 40 | type, sector, top height, speed, direction, wait, remaining wait |
-| 2 | floor | 44 | type, crushing, sector, direction, new special, new flat (2 bytes), 2 bytes unused, goal height, speed |
+| 2 | floor | 42 | type, crushing, sector, direction, new special, new flat (only 2 bytes, at offset 32), goal height (at offset 34), speed |
 | 3 | lift | 56 | sector, speed, low, high, wait, count, phase, phase before the pause, crushing, tag, type |
 | 4 | broken light | 36 | sector, count, bright, dark, longest bright time, longest dark time |
 | 5 | strobe | 36 | sector, count, dark, bright, dark time, bright time |

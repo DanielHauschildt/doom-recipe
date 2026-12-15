@@ -22,7 +22,7 @@ more of their colors pass the red test: the screen bleeds color when the player 
 
 ## 17.2 Deeper shadows
 
-Wherever the renderer works out a light level number from the light of a sector, that is the sector's light divided by 16, rounded down,
+Wherever the renderer works out a light step (chapter 09) from the light of a sector, that is the sector's light divided by 16, rounded down,
 plus the player's extra light, subtract 2. Do this before the correction for walls that run along an axis, and
 before limiting the number to the range 0 to 15. It applies to walls, see-through middle textures, floors and
 ceilings, objects, and the player's weapon pictures. Full-bright pictures, fixed light tables, the sky

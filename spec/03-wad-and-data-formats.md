@@ -107,9 +107,9 @@ table says otherwise. Positions, heights and offsets are in whole units and are 
 
 | Option | Meaning |
 |---|---|
-| 1 | appears on skill 1 and 2 |
-| 2 | appears on skill 3 |
-| 4 | appears on skill 4 and 5 |
+| 1 | appears on skill values 0 and 1 (chapter 01 §0.2) |
+| 2 | appears on skill value 2 |
+| 4 | appears on skill values 3 and 4 |
 | 8 | ambush: the object gets the flag ambush |
 | 16 | appears only in a network game |
 
@@ -391,8 +391,8 @@ doesn't count.
   texture. If a texture's stored columns before the current one already take more than 65536 bytes minus the height, it
   is a fatal error.
 - **No patch:** a message is written, and for this texture the steps after it stop: columns further right with several
-  patches are not put together, and use the column of their last patch like a column with one patch. What the empty
-  column shows is undefined.
+  patches are not put together, and use the column of their last patch like a column with one patch. Chapter 09
+  §7 says what the empty column shows.
 
 Only the lowest 16 bits of a column's position in its patch or in the stored columns are kept. The number of patches on
 a column is kept as 8 bits, so 256 patches count as none.

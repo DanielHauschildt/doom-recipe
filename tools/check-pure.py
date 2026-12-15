@@ -12,11 +12,14 @@ RULES = [
     ("operator", r":=|&&|\|\||->|<<|>>|(?<![=<>!])==(?!=)|!=|\+=|-=|&="),
     ("field or variable", r"\b(?:mo|mobj|actor|target|player|players|sector|sec|line|thing|info|cmd|psp)\.[a-z]\w*|\b(?:mobjs?|mobjinfo|thinkers?|psprites?|ticcmds?|numspechit|validcount|spechit|tm[a-z]+z?|floorz|ceilingz|mom[xyz]|fixed_t|angle_t|finesine|finecosine|boolean|struct|int32|uint32)\b"),
 ]
+# names that are in the game files or in the settings file, not in the source
+DATA_NAMES = re.compile(r"`(?:F_SKY1|sfx_volume|S_START|S_END|SS_START|F_START|F_END|SIDEDEFS|D_[A-Z0-9]+|M_[A-Z0-9]+|ST[A-Z0-9]+|WI[A-Z0-9]+)`")
 total = 0
 for f in files:
     counts, shown = {}, []
     text = re.sub(r"(?ms)^```text\n.*?^```$", lambda m: "\n" * m[0].count("\n"), open(f, encoding="utf-8").read())   # sample output is fine
     for n, line in enumerate(text.split("\n"), 1):
+        line = DATA_NAMES.sub("", line)
         for name, rx in RULES:
             m = re.search(rx, line.rstrip("\n"))
             if m:

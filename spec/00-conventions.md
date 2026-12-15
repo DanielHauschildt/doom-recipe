@@ -76,7 +76,7 @@ Every chapter uses these terms. Those in the table of chapter 14 are also what t
 | step count | steps left before a monster picks a new direction |
 | next player | the player number a monster checks next, 0 to 3 |
 | mover | something that works each tic without being an object: a moving door, floor, ceiling or lift, or a changing light |
-| order of creation | objects and movers take their turn each tic in the order in which they were created. A new one comes last and still gets its turn in the same tic |
+| order of creation | objects and movers take their turn each tic in the order in which they were created. A new one comes last. Chapter 04 §1.2 says when its first turn is |
 
 **Players**
 
@@ -113,6 +113,13 @@ Every chapter uses these terms. Those in the table of chapter 14 are also what t
 | network game | a yes/no property of the running game that switches on the rules for several players (chapter 01) |
 | deathmatch | mode 1, or mode 2 in which items come back. 0 is cooperative |
 | recording | a demo: the commands of all players for every tic |
+
+**Fatal error** means: the program ends with a message on the standard error output and an exit status other than 0. The settings
+file isn't written. A recording that is being made is still written.
+
+**Making and playing recordings.** "While recording" means that a recording is being made, "playback" that one is played.
+
+**Undefined** means that any result is allowed, as long as the program goes on.
 
 **Results that outlive a rule.** A few rules leave a value behind that a later, unrelated rule reads:
 

@@ -87,7 +87,7 @@ same color, with the exception of §12.1.
 
 The view is drawn while a level is shown, the automap is closed and the game clock isn't 0. It belongs to the viewed player:
 
-- The **eye** is at x and y of the player's body, and at the player's eye height (chapter 04).
+- The **eye** is at x and y of the player's body, and at the player's eye height in the level (chapter 04).
 - The **view angle** is the body's angle. With the option `-left` or `-right`, for a side screen in a network game, 90° or 270° is
   added to it, and no weapon is drawn.
 - The **extra light** of the player, 0 to 2, comes from firing (chapter 07).
@@ -122,7 +122,7 @@ they have the same x but not the same y. This makes corners easier to see. Then 
 | What | Light table, limited to 0 to 31 | *j* |
 |---|---|---|
 | walls and objects | 60 − 4 × *q* − ⌊160 × *j* ÷ *V*⌋ | ⌊scale ÷ 4096⌋, at most 47. The scale is from §5.2 or §8.2. A wall's scale counts as unsigned |
-| floors and ceilings | 60 − 4 × *q* − ⌊80 ÷ (*j* + 1)⌋ | ⌊distance ÷ 2²⁰⌋, at most 127. The distance is from §6.2 |
+| floors and ceilings | 60 − 4 × *q* − ⌊80 ÷ (*j* + 1)⌋ | ⌊distance ÷ 2²⁰⌋, at most 127. The distance is from §6.2 and counts as unsigned |
 
 Some things have their own brightness. The first line that fits counts:
 
@@ -143,7 +143,7 @@ Some things have their own brightness. The first line that fits counts:
 1. Find the side of the split on which the eye lies (§5.6). Visit that part first, completely.
 2. Then visit the other part, but only if its box may be visible. Otherwise skip everything in it, also its objects and floors.
 
-A part is another split or a subsector.
+A part is another split or a subsector. A map without splits has only subsector 0, which is visited directly.
 
 **Is a box visible?** If the eye is strictly inside the box, yes. Otherwise two corners of the box are its left and right end as
 seen from the eye:
@@ -159,7 +159,7 @@ seen from the eye:
 | south | south-west | south-east |
 | south-east | south-west | north-east |
 
-West means that x is at most the west edge, east that x is at least the east edge, and the same for south and north. Find the
+West means that x is at most the west edge, east that x is at least the east edge, and the same for south and north. If both fit because the box has no width or height, west and north count. Find the
 columns between the two ends by the steps for wall pieces below, with the angles from the eye to these two corners. The box is
 visible in these cases:
 
@@ -278,6 +278,10 @@ If the ceiling ends, its surface is prepared for this stretch (§6.1). Then the 
    is at most *z*, the texture fills rows *y* to *z*, and *L* becomes *y*. Otherwise *L* becomes *z* + 1. Without a lower texture
    *L* becomes *z* + 1 if the floor ends here, and otherwise stays.
 
+If floor and ceiling have the **same** surface, which happens when both show the sky (§6.1), the rows of step 4 **replace** those
+that step 2 has just added in this column. The rows from step 2 are then not drawn, and the old picture stays visible there. An
+original mistake that must be kept.
+
 If a texture is missing where one is needed, nothing is drawn in its place. Whatever is visited later fills these rows, usually
 the floor or ceiling behind. If nothing does, the old picture stays visible.
 
@@ -330,7 +334,8 @@ same.
 
 **When a stretch ends the floor or ceiling** (§5.4), the surface is checked first: if it already has rows in any column of the
 stretch, a new surface with the same properties is created. The floor or ceiling of this subsector uses the new one from then on,
-also for its remaining wall pieces. This happens even if the stretch then adds no rows.
+also for the remaining stretches and wall pieces. This happens even if the stretch then adds no rows. Only the one that was
+checked changes: if floor and ceiling had the same surface, the other keeps the old one until its own check.
 
 After all walls, the surfaces are drawn in the order of their creation.
 
@@ -365,8 +370,7 @@ So flats lie in a fixed grid of 64 × 64 units in the map, with their rows runni
 
 ### 6.3 Sky
 
-A floor or ceiling with the flat for the sky shows the sky texture in its place. The name of this flat is `F`, an underscore,
-`SKY` and the digit 1, written together. Chapter 01 says which texture the sky has.
+A floor or ceiling with the flat for the sky shows the sky texture in its place. The name of this flat is `F_SKY1`. Chapter 01 says which texture the sky has.
 
 The sky is drawn column by column. For column *x* the texture column is ⌊(view angle + *A*(*x*)) ÷ 2²²⌋, so 1024 columns make a
 full turn. The row is calculated as in §5.5, with *T* = 100 units and *v* = ⌊⌊65536 × 320 ÷ *W*⌋ ÷ *d*⌋.
@@ -387,6 +391,9 @@ Nothing checks whether the pixel exists. **Original mistakes that must be kept:*
 | of a texture, taken from one patch | the bytes that follow in the patch's file: the rest of the strip, the two unused bytes and the head of the next strip, the following strips and columns |
 | of a texture, put together from several patches | the next column that was put together for this texture |
 | of a sprite strip | the bytes that follow in the sprite's file |
+
+A patch column without any strip has no first pixel. It is read from 3 bytes after its beginning, so from the third byte after its
+end mark.
 
 So a wall higher than its texture repeats only if the texture is 128 high. Lower textures show stray colors in the rows between
 their height and 127. Higher textures show only their first 128 rows. Pixels that no patch covers in a put-together column are 0.
@@ -555,6 +562,7 @@ them. They are drawn like an object, with these differences:
 - The brightness comes from the light of the sector that the player's body is in (§4).
 - They are shown as a shadow (§12.1) if the player's invisibility still lasts more than 128 tics, or if the remaining tics have a
   remainder by 16 of 8 or more. So it blinks at the end.
+- The player's color (§12.2) doesn't change them.
 
 The weapon's height is fixed to the middle of a 200-row picture. At view size 11 it therefore sits 16 rows lower in the view than
 at size 10, and more of it is cut off.
@@ -566,7 +574,7 @@ at size 10, and more of it is cut off.
 Objects with the flag shadowed, and the weapon while the player is invisible, aren't drawn with their own colors. They blur what
 is already on the screen.
 
-- The rows covered are found as in §8.3. A strip never draws in the first and last row of the view: if it starts at row 0, it
+- The rows covered are found as in §8.3, with the limits of the column. After that, a strip never draws in the first and last row of the view: if it starts at row 0, it
   starts at row 1; if it ends at row *H* − 1, it ends at *H* − 2.
 - Each pixel takes the color that is now in the row below it or above it, in the same screen column, changed by **light table 6**.
 - Whether below or above follows a fixed pattern of 50 steps:
@@ -611,7 +619,7 @@ the byte just before the strip's first pixel is shown. Shadowed objects ignore t
 4. Objects from far to near, with the walls with holes behind them (§9.2).
 5. The remaining walls with holes (§10).
 6. The weapon (§11).
-7. Messages (chapter 10), the view border (§14), the pause sign and the menu (chapter 10).
+7. Messages (chapter 10), the view border (§14), the pause sign and the menu (chapter 10), in this order.
 
 Later steps cover earlier ones. Where two rules draw the same pixel, the later one counts.
 
@@ -633,13 +641,14 @@ At view sizes 3 to 9, rows 0 to 167 outside the view show a pattern with a frame
 | `BRDR_TL`, `BRDR_TR`, `BRDR_BL`, `BRDR_BR` | the corners: x = *l* − 8 or *r* + 1, y = *t* − 8 or *b* + 1 |
 
 The border isn't drawn in every picture. A counter says for how many more pictures it is needed. When the size of the view
-changes, the counter becomes 3. In each picture with a view smaller than 320 columns and the automap closed, it also becomes 3 if
+or the detail changes, the counter becomes 3. In each picture with a view smaller than 320 columns and the automap closed, it also becomes 3 if
 
 - the menu is open, or was open in the previous picture,
-- or the automap was open in the previous picture,
-- or this is the first picture of the level phase, or the first one after a change of the view size.
+- or the mark "automap hides the view" (chapter 10 §0.5) was set at the previous picture. This is the case after the automap was open,
+  but the mark can also stay set with the automap closed,
+- or this is the first picture of the level phase, or the first one after a change of the view size or the detail.
 
-Then, if the counter isn't 0, the whole border is drawn and the counter goes down by 1. So what the menu or the messages leave on
+Then, if the counter isn't 0, the whole border is drawn and the counter goes down by 1. So what the menu leaves on
 the border stays until the next time it is drawn. Chapter 10 says when a message line restores the border behind it.
 
 ### 14.2 The melt
@@ -647,7 +656,8 @@ the border stays until the next time it is drawn. Chapter 10 says when a message
 When one kind of screen follows another, the old picture melts away. This happens if
 
 - the phase (level, intermission, finale, title pages; chapter 01) is not the one of the previous picture. Before the first
-  picture it counts as title pages, so the program starts without a melt
+  picture it counts as title pages, so a program that starts with the title pages starts without a melt. One that
+  starts with a level starts with a melt
 - or a level starts, also when the previous picture already showed a level
 - or a rule in chapter 10 asks for it.
 

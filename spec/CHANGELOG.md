@@ -2,6 +2,22 @@
 
 Every spec fix found by a build's desync goes here: date, build, demo, tic, section, cause, fix.
 
+## 2026-12-15 — Pure spec: behavior only
+
+All chapters, overrides and data labels were rewritten without pseudocode and source names (skill `pure-spec`, branch
+`pure-spec`). Nine reviewers then compared the chapters with the source, and one read the spec without it as a builder would.
+Mistakes found that a recording could hit:
+
+- 04 §4.1: which ceiling line decides when a missile vanishes at a sky wall.
+- 05 §4.3: the count of touched lines can be −1 after a failed move.
+- 05 §7.1: the direction of a trace through the cells is fixed at the start. A trace can miss its end cell and go on.
+- 09 §5.4, §6.1: floor and ceiling that are both sky share one surface.
+
+Older mistakes, also in the version before: object and floor mover sizes in saved games (12 §5), cheats on nightmare (01 §9),
+the number of commands that can wait (01 §3.5), the arms panel after a complete drawing (10 §1.2), more than 32 closed areas (09 §15).
+The builder's reading led to clearer rules for skill values (03 §2.1), pictures in checks (14 §5), fatal errors and "while recording"
+against "playback" (00), and the centers of sectors (11 §1).
+
 ## Rust build — spec issues
 
 Found while building `builds/rust` (doom-rs) from the spec. Format: tic / section / what was unclear / what I did.

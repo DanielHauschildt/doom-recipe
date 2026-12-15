@@ -22,7 +22,7 @@ upper and lower case are the same. A **lower priority number means a more import
 | Source | Position |
 |---|---|
 | an object | its current x and y |
-| a sector | a fixed point: halfway between the smallest and the largest x of all its line ends, and the same for y (chapter 03) |
+| a sector | its center (chapter 03 §2.8) |
 | a switch that returns | a point of its own for each running switch timer (chapter 08) |
 | nowhere | none. The sound is heard everywhere at full volume: menu, messages, pickups, intermission, finale, the big bosses |
 
@@ -43,7 +43,7 @@ numbered from 0. Only the first 16 can be heard. The number of channels has no i
 
 ### 2.1 Full volume and center
 
-A sound from nowhere or from the listener itself has the volume of the sound setting and direction 128, the center.
+A sound from nowhere or from the listener itself has the volume of the sound setting and direction 128, the center. It always counts as audible (§3), also with the setting at 0.
 
 ### 2.2 Sounds from another source
 
@@ -151,7 +151,7 @@ The tables give the names as in `music.json`, without the `D_` with which every 
 | picture after the text of episode 3 | `bunny` | no |
 | story text, Doom II | `read_m` | yes |
 | cast of characters, Doom II | `evil` | yes |
-| music cheat | chapter 10 | yes |
+| music cheat | chapter 01 §9.5 | yes |
 
 The other pictures of the title cycle (credits, help) start no music. What was playing goes on, for example the level music of the
 recording before.
@@ -265,7 +265,7 @@ track before.
 | bend *b* | pitch wheel *b* × 64 |
 | system 10, 11, 12, 13, 14 | controllers 120, 123, 126, 127, 121 with value 0 |
 | controller 0 | program change, value in its lowest 7 bits |
-| controllers 1 to 9 | controllers 0, 1, 7, 10, 11, 91, 93, 64, 67. A value above 127 becomes 127 |
+| controllers 1 to 9 | controllers 32, 1, 7, 10, 11, 91, 93, 64, 67. A value above 127 becomes 127 |
 | waiting time | 70 units per beat at 120 beats per minute |
 
 The last note volume is kept for the MIDI channel, not the MUS channel.

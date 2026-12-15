@@ -64,7 +64,7 @@ picture as the action left it. In this they differ from objects (chapter 04).
 
 ### 1.2 Each tic
 
-When the player takes their turn (chapter 04), also when dead, this happens first for the weapon picture, then for the flash picture: If it is not empty
+Once in every tic of the player, also when dead (chapter 04 says at which point), this happens for the weapon picture and after that for the flash picture: If it is not empty
 and its remaining duration is not −1, lower the duration by 1. If it is now 0, enter the state that follows.
 
 After both, the flash picture takes over x and y of the weapon picture.
@@ -303,7 +303,7 @@ In all other cases the next weapon stays as it is. Shells never lead to the supe
 
 **Placed weapon in a network game, unless it is deathmatch 2.** The weapon stays for the others, so this is always refused in
 the end. If the player already owns it, nothing happens. Otherwise, in this order: the pickup flash goes up by 6, the player owns the weapon, gets 5 loads of its ammo in
-deathmatch or 2 in cooperative play (§4.1), and it becomes the next weapon. If it is the viewed player, `wpnup` is heard at full volume.
+deathmatch or 2 in cooperative play (§4.1), and it becomes the next weapon. If it is the local player, `wpnup` is heard at full volume.
 There is no message.
 
 **In every other case**, also for dropped weapons:
@@ -343,7 +343,7 @@ Chapter 05 says when an object that picks up items touches one. Then:
 5. If the item has the flag counts as item, the player's items go up by 1.
 6. The item is removed. Chapter 04 says which ones come back.
 7. The pickup flash goes up by 6.
-8. If it is the viewed player, the sound is heard at full volume.
+8. If it is the local player, the sound is heard at full volume.
 
 ### 5.2 What each item does
 
@@ -503,10 +503,10 @@ In this order:
    - If there is no attacker at all, the player's frags against themselves go up by 1.
    - The victim is no longer solid, and the player's life becomes "dead".
    - The weapon picture enters the lower state of the carried weapon, which takes its first step at once.
-   - If it is the viewed player and the automap is open, it closes.
+   - If it is the local player and the automap is open, it closes.
 4. If the victim's own health is less than minus the health of its type, and the type has a gib state, it enters that. Otherwise it enters its death
    state. The state's action runs now.
-5. One draw, remainder by 4, shortens the remaining duration, to no less than 1.
+5. One draw, remainder by 4, is subtracted from the remaining duration. If the result is less than 1 it becomes 1, also if the duration was endless (−1).
 6. **Drops.** A zombieman and an SS soldier leave a clip, a shotgun guy a shotgun pickup, and a chaingunner a chaingun pickup. It is created at the
    victim's x and y on the floor, and gets the flag dropped. Nothing drops in Chex Quest (chapter 16).
 

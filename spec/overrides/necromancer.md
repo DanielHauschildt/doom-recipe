@@ -16,8 +16,8 @@ flags to those of the type (chapter 06), so that monster is hostile again.
 
 When an object dies (chapter 07), its step count is first set to 0. This applies to every object that dies.
 
-The following applies to a corpse in a state of endless duration, if it isn't a thrall, its type has a raise state, and its
-height isn't 0. It happens in the corpse's turn, after its movement, at the point where the nightmare rule for
+The following applies to an object with the flag *corpse* and a remaining duration of −1 (endless), if it isn't a thrall, its type has a raise state, and its
+height isn't 0. It happens in its turn, after its movement, at the point where the nightmare rule for
 monsters that come back to life would be checked (chapter 04). For such a corpse that rule is never reached. For all other objects it
 applies as before.
 

@@ -28,8 +28,8 @@ unless a rule names a single version. "Before 1.5" means only version 1.2.
 Three things are kept apart:
 
 - The **version**: which program is emulated.
-- The **edition**: how much the game file contains. It is *shareware* (1 episode), *registered* (3 episodes), *Ultimate* (4
-  episodes) or *Doom II* (numbered maps without episodes; also Final Doom and Hacx).
+- The **edition**: how much the game file contains. It is *shareware* (1 episode), *registered* (3 episodes), *retail* (4
+  episodes, The Ultimate Doom) or *Doom II* (numbered maps without episodes; also Final Doom and Hacx).
 - The **game**: Doom, Doom II, TNT, Plutonia, Chex Quest or Hacx. It selects names, texts and music. Chex Quest
   counts as Doom and Hacx as Doom II, unless a rule names them.
 
@@ -55,7 +55,7 @@ makes it Doom, whichever comes first. If there is neither, it is a fatal error (
 
 ### 16.2.2 Edition, by contents
 
-- **Doom and Chex Quest:** Ultimate if there is a lump `E4M1`, otherwise registered if there is a lump `E3M1`, otherwise
+- **Doom and Chex Quest:** retail if there is a lump `E4M1`, otherwise registered if there is a lump `E3M1`, otherwise
   shareware. A lump that is the very first in the file doesn't count here.
 - **All others:** Doom II. Here the option `-pack` with `doom2`, `tnt` or `plutonia` (upper or lower case) replaces the game by Doom II, TNT or Plutonia.
   Another word is a fatal error.
@@ -70,7 +70,7 @@ With `-gameversion`, the version is the one with exactly this name in §16.1. An
 | Chex Quest | Chex Quest |
 | Hacx | Hacx |
 | shareware, registered, or the game Doom II | by the recordings in the file, see below |
-| the game Doom, edition Ultimate | Ultimate Doom |
+| the game Doom, edition retail | Ultimate Doom |
 | TNT, Plutonia | Final Doom, first release |
 
 **By the recordings.** Look at the lumps `DEMO1`, `DEMO2` and `DEMO3` in this order. Skip one that is missing or is the very first lump of the file.
@@ -80,7 +80,7 @@ byte, look at the next one. If none decides, it is version 1.9.
 **Afterwards**, in both cases:
 
 1. Version 1.2 doesn't know the second kind of deathmatch (`-altdeath`). It becomes ordinary deathmatch.
-2. Before Ultimate Doom, the edition Ultimate becomes registered. So the fourth episode isn't offered.
+2. Before the version Ultimate Doom, the edition retail becomes registered. So the fourth episode isn't offered.
 3. Before Final Doom, the games TNT and Plutonia become Doom II.
 
 Nothing else has an influence. In particular, `DEMO4`, added files and the recording that is being played don't change the version. A
@@ -102,7 +102,7 @@ emulated correctly. An engine may refuse them.
 
 | File | Game | Edition | Version |
 |---|---|---|---|
-| `freedoom1.wad` | Doom | Ultimate, because it has `E4M1` | **Ultimate Doom** |
+| `freedoom1.wad` | Doom | retail, because it has `E4M1` | **Ultimate Doom** |
 | `freedoom2.wad` | Doom II | Doom II | **1.9**, because its `DEMO1` begins with 109 |
 
 Renamed files give the same result. Every engine must choose these two by itself and emulate them exactly. `-gameversion` should
@@ -211,9 +211,9 @@ viewer to the center of the other object, with all details of that rule: the sta
 **Collecting.** For each line in a block, in order:
 
 1. The line is crossed only if its two points lie on different sides of the trace, **and** the two ends of the trace lie on different sides of the
-   line. Both tests use the side test for long traces of chapter 05, also for short ones. A line that isn't crossed is skipped.
+   line. Both tests use the side of a trace of chapter 05 §1.2, also for short traces; in the second, the line from its first to its second point takes the place of the trace. A line that isn't crossed is skipped.
 2. If the line has no second sector, the view is blocked, and the check ends at once with "can't see". The two-sided flag doesn't matter.
-3. Otherwise the crossing is noted with its position along the trace (0 at the start, 1 at the end). Positions below 0 are noted too. The rule for more than 128 crossings
+3. Otherwise the crossing is noted with its position along the trace (0 at the start, 1 at the end). Positions below 0 are noted too. The rule for too many crossings
    applies (chapter 05).
 
 **Checking.** When all blocks are done, take the crossings with positions up to 1 in order of position, the lowest first, and of equal ones
@@ -225,7 +225,7 @@ the one noted first. For each:
 3. If the two ceilings differ in height: the slope to the top of the opening, calculated in the same way, replaces the upper slope if it is below it.
 4. If the upper slope is now not above the lower one, the view is blocked.
 
-If nothing blocks, the viewer sees the other object.
+If nothing blocks, the viewer sees the other object. Unlike in later versions, each opening looked at here becomes the last opening (chapter 05 §0.2).
 
 ### 16.5.10 Next higher floor (chapter 08)
 
@@ -294,12 +294,15 @@ has the **short header** of version 1.2.
 
 | Header | Bytes |
 |---|---|
-| normal, 13 bytes | version number, skill, episode, map, deathmatch, respawning monsters, fast monsters, no monsters, number of the viewed player, then for players 0 to 3 whether they are in the game |
+| normal, 13 bytes | version number, skill, episode, map, deathmatch, respawning monsters, fast monsters, no monsters, number of the local player, then for players 0 to 3 whether they are in the game |
 | short, 7 bytes | skill, episode, map, then for players 0 to 3 whether they are in the game |
 
 With a short header the five missing values are 0.
 
 **Recording.** Version 1.2 writes the short header. All others write the normal one with their version number.
+
+**Saved games** carry the number of §16.1 in their version text, for example `version 106` for 1.666 and `version 109` for 1.2. Only the text of the emulated
+version is accepted (chapter 12 §6.1).
 
 ### 16.5.19 Title sequence (chapter 01)
 
@@ -317,7 +320,7 @@ None of these changes the game state. "Otherwise" means all other versions.
 | Picking up a soul sphere, megasphere, invulnerability, berserk, partial invisibility, radiation suit, computer map or light visor | 1.2 | `itemup` | `getpow` |
 | More scrolling walls than the limit | 1.2 | fatal error above 66 | fatal error above 64 |
 | Sky in Doom II | Final Doom, later release; Chex Quest | chosen again at the start of every level: sky 1 below MAP12, sky 2 below MAP21, otherwise sky 3 | chosen only when a new game starts or a saved one is loaded |
-| Par times | Chex Quest | 120, 360, 480, 200 and 360 seconds for maps 1 to 5 of episode 1 | chapter 10 |
+| Par times | Chex Quest | 120, 360, 480, 200 and 360 seconds for maps 1 to 5 of episode 1 | chapter 01 §6.5 |
 | Automap cheat `iddt` in deathmatch | up to 1.8 | works | doesn't work |
 | Level name in the automap, game Doom II, from MAP33 on | up to 1.9 | empty | goes on with the names of Plutonia, then TNT |
 | Level name in the automap | Chex Quest | from its own list | by game |
@@ -335,7 +338,7 @@ None of these changes the game state. "Otherwise" means all other versions.
 | Text at the end of an episode | Chex Quest | appears after map 5 | after map 8 |
 | Last picture of episode 1 | from Ultimate on | `CREDIT` | `HELP2` |
 | Step 4 of the title sequence outside Doom II, counted from 0 | from Ultimate on | `CREDIT` | `HELP2` |
-| Sprites, if files were added | 1.2 | every sprite lump is used as it is found | for the first picture named in a lump's name, the last lump with the same name counts. The second, mirrored one uses the lump as found (chapter 09) |
+| Sprites, if files were added | 1.2 | every sprite lump is used as it is found | for the first picture named in a lump's name, the last lump with the same name counts. The second, mirrored one uses the lump as found (chapter 03 §4.5) |
 | Music chip | 1.666 | an older way of driving it, which differs between Doom and Doom II | that of version 1.9 (chapter 11) |
 
 ## 16.7 Verification

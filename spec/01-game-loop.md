@@ -63,6 +63,8 @@ Without other instructions the new game has skill 2, episode 1, map 1.
 Option names ignore upper and lower case. If an option occurs twice, the first one counts. An option that needs a value is
 ignored if nothing follows it.
 
+Options that only other chapters name are described there.
+
 | Option | Effect |
 |---|---|
 | `-iwad <file>` | the game file |
@@ -91,7 +93,8 @@ ignored if nothing follows it.
 items.
 Only a thing whose 16-bit flag word is negative is still created.
 
-**Turbo.** *n* is a percentage, 200 if missing. It is limited to 10 to 400. The four movement speeds of §2.4 are each
+**Turbo.** *n* is a percentage, 200 if `-turbo` is the last word. Any other word after it is read as a number, so another option there counts
+as 0. It is limited to 10 to 400. The four movement speeds of §2.4 are each
 multiplied by *n*, then divided by 100, cut to whole numbers. Turning doesn't change.
 
 **Files with options.** A word `@name` is replaced by the words in the file *name*. Words are separated by white space; a word in double
@@ -145,8 +148,8 @@ The first one that uses a report keeps it. The order is:
 
 1. The menu (chapter 10). It sees every report, in every phase.
 2. In a level, the key for changing the view (F12) goes to §2.3.
-3. **During the title loop:** if a recording plays or a title page is shown, no change is pending, and the recording wasn't started from
-   the command line,
+3. **During the title loop:** if a recording plays or a title page is shown, no change is pending, and the program wasn't started with
+   `-playdemo`,
    then a key going down, or a mouse or joystick report with at least one button down, opens the menu. All other reports are dropped.
    Nothing reaches step 4 or later.
 4. In a level: chat (chapter 10), then cheats (§9), then the automap (chapter 10). Cheats look at a key but never keep it.
@@ -162,7 +165,7 @@ So a key typed for a cheat also counts as held. The digits after `idclev` can th
 
 ### 2.3 Looking through another player's eyes
 
-F12 changes the viewed player during a level. It works outside deathmatch, and always while a recording from the command line plays. The
+F12 changes the viewed player during a level. It works outside deathmatch, and in deathmatch only if the program was started with `-playdemo`. The
 viewed
 player becomes the next higher number, with 3 followed by 0, until it is a player in the game or the local player. Only the view
 changes. Every level start sets the viewed player back to the local player.
@@ -189,13 +192,17 @@ Values that don't fit wrap around.
 | 4 | change weapon |
 | 8, 16, 32 | which weapon: its number from 0 to 7, times 8 |
 
-**Buttons**, if the bit 128 is set. Then nothing of the table above applies:
+**Buttons**, if the bit 128 is set. Then a living player in a level does nothing of the table above:
 
 | Lowest two bits | Meaning |
 |---|---|
 | 1 | turn the pause on or off |
 | 2 | save the game. The bits 4, 8 and 16 hold the slot number times 4 |
 | 0 or 3 | nothing |
+
+**An original mistake that must be kept:** a dead player (chapter 04), the intermission and the finale (chapter 10) don't look at the bit 128. For
+them the lower bits keep the meaning of the first table. So a pause counts as fire in the intermission. Saving counts as use, also for a dead
+player, who then waits to be reborn. In a game that isn't a network game this restarts the level, and nothing is saved (§5.1).
 
 How a player moves, shoots and changes weapons after a command is in chapters 04 and 07. Those rules also turn the fist into the chainsaw
 and the
@@ -259,12 +266,12 @@ Everything starts at 0. The check value is the one that the game stored for this
     weapon of this command are lost in both cases.
 14. While recording in the normal format, or with `-shorttics`, the turn is rounded: add the remainder kept from the last command, then
     round to the nearest
-    multiple of 256, halves up. The difference between the wanted and the rounded value is kept for the next command. All of this has 16
+    multiple of 256, halves up. The difference, the sum minus the rounded value, is kept for the next command. All of this has 16
     bits.
 
 Consequences that must be kept:
 
-- Sideways can reach 50, more than the normal 40: hold strafe, a turn key and the strafe key of the same direction.
+- Sideways can reach 50, more than the normal 40: hold run, strafe, a turn key and the strafe key of the same direction.
 - With turbo above 255 the running speed no longer fits in 8 bits. 256 or 257 percent gives 128, stored as −128, and so running forward
   goes backward. In a recording this value is the end mark
   (chapter 12).
@@ -303,6 +310,8 @@ The number in the command is that of the weapon, except: chainsaw gives 0 like t
 2. If the menu is open, also nothing, except in these cases: it is a network game, a recording is playing, or the local player's eye
    height in the level is exactly raw 1.
    That value is a mark that the player came alive from the previous level and hasn't had a tic here (§4.2).
+   **Making** a recording is no exception: the level stands still, but its commands are still written. The playback doesn't stand still there
+   and so gets out of step.
 3. Each player in the game, in number order, acts (chapter 04).
 4. Objects and movers take their turn (chapter 04).
 5. The time limit counts (§5.2), then wall and floor animations, scrolling walls and switch buttons work (chapter 08).
@@ -322,7 +331,7 @@ While a change is pending, it is carried out. If carrying it out leaves another 
 | level completed | §6.2 |
 | episode completed | the finale starts (chapter 10) |
 | go to the next level | §6.4 |
-| picture of the screen | it is saved to a file, and the local player gets the message "screen shot" |
+| picture of the screen | it is saved to a file, with everything that is on the screen. Format, name and folder are free. The local player gets the message "screen shot" |
 
 Two consequences:
 
@@ -339,7 +348,7 @@ For each player in the game, in number order:
    player's number as remainder by 4, and the player is marked: the local player gets the message "*color*:  is turbo!" and the mark is
    removed. *Color* is Green,
    Indigo, Brown or Red for players 0 to 3, and two spaces follow the colon. Each level start removes all marks.
-4. In a network game that isn't a recording, the check value is compared (§10.4).
+4. In a network game, except during playback, the check value is compared (§10.4).
 
 This happens in every phase. So intermission, finale and title pages also use up commands of a recording, and intermission and finale react
 to the buttons.
@@ -367,7 +376,8 @@ Then this repeats:
 3. Set the volume and direction of all sounds for the local player (chapter 11).
 4. Draw the picture (chapters 09 and 10). New time steps are looked after once more.
 
-Pictures show the game only between such groups of tics. At the start of the program, the first group of tics runs before anything is drawn.
+Pictures show the game only between such groups of tics. At the start of the program, one group of tics runs before the repeated part begins, and
+nothing is drawn after it. So the first picture shows the game after the second group.
 
 During a screen melt no tics run and no commands are made. Afterwards the rule above applies, so at most 3 tics follow at once.
 
@@ -389,8 +399,8 @@ This is used for a new game, for playing a recording and for loading a saved gam
    becomes 3. Then, in shareware, an
    episode above 1 becomes 1.
 4. A map below 1 becomes 1. In Doom 1, a map above 9 becomes 9.
-5. **Both random sequences go back to their start.** This is the only place where that happens. A new level, a death and a reload don't do
-   it.
+5. **Both random sequences go back to their start.** This is the only place where that happens. Going on to the next level, or
+   starting the level again after a death, doesn't do it. Loading a saved game does, because it starts a game.
 6. Monsters come back if the skill is nightmare or the option `-respawn` is on.
 7. Fast monsters (§4.4).
 8. All four players wait to be reborn.
@@ -430,7 +440,8 @@ The new game is the pending change. When it is carried out:
 
 ### 4.4 Fast monsters
 
-This compares the new skill with the skill of the game before. When the program starts, that is 0.
+This compares the new skill with the skill of the game before. When the program starts, that is 0. Loading a saved game never counts as a
+change of skill, because the skill of the file is already in force (chapter 12 §6.2).
 
 | Condition, first match counts | Effect |
 |---|---|
@@ -456,7 +467,8 @@ in chapter 06.
 A dead player waits to be reborn after pressing use (chapter 04). At the start of the next tic (§3.1 step 3):
 
 - **Not a network game:** reloading the level becomes the pending change, in place of any other. The whole level starts again (§4.2). The
-  random sequences are not reset.
+  random sequences are not reset. A recording, made or played, goes on without a gap: the tic that loads the level also uses the next
+  command and runs the level once (§3.2).
 - **Network game:** the level goes on. The player gets a new body at once, as described in chapter 04: in deathmatch at a random deathmatch
   start, otherwise at the own start or, if that isn't free, at the start of another player. The draws are made here, before any command of
   the tic is read.
@@ -518,8 +530,9 @@ In Doom II a text screen comes first, at once and in place of the pending change
 the exit was secret. When the text is finished, going to the next level is
 pending again; after map 30 the parade of monsters follows instead (chapter 10).
 
-Going to the next level makes the next map the current one and starts it (§4.2). Skill, players' weapons, ammo, health and armor, and the
-random sequences carry on.
+Going to the next level makes the next map the current one and starts it (§4.2). Skill and the random
+sequences carry on. A living player keeps everything that §6.2, §4.2 and the creation of the body (chapter 04) don't change: health, armor, weapons,
+ammo, backpack, cheats, and whether fire and use count as held. A dead player gets the starting values (§4.2).
 
 ### 6.5 Par times
 
@@ -559,7 +572,7 @@ Each step first does this: the local player is alive, the game isn't paused and 
 | 6 | recording `DEMO3` | the same |
 | 7 | recording `DEMO4`, only in the version Ultimate Doom (and the first Final Doom, chapter 16) | – |
 
-After the last step it begins again with step 1. A step without music in the table leaves the music as it is.
+After the last step it begins again with step 1. Ending a game from the menu (chapter 10) also leads to step 1. A step without music in the table leaves the music as it is.
 
 A page is shown for **one tic more** than the table says: the counter goes down by 1 per tic, starting in the tic in which the page
 appears, and the page ends when it falls below 0. The page is a full picture
@@ -568,6 +581,12 @@ drawn at the top left corner.
 A recording becomes the pending change and so starts in the same tic. When it ends, the next step follows at the start of the next tic;
 what the end of a recording resets is in chapter 12. A
 missing recording is a fatal error, also in step 7.
+
+### 7.1 Leaving the program
+
+Quitting writes the settings file and a recording that is being made. Then the text screen of the lump `ENDOOM` appears: 25 rows of 80
+characters, each as a character byte (DOS character set) and a color byte (lowest 4 bits text color, the next 3 background, the highest
+blinking). It may be left out when the program was started for a check (chapter 14) or has no window.
 
 ## 8. Settings
 
@@ -604,12 +623,12 @@ Keys are stored as keyboard numbers (scan codes). Anything outside 0 to 127, and
 
 ### 8.2 The settings
 
-Mouse and joystick buttons are numbered from 0. −1 means "no button".
+Mouse and joystick buttons are numbered from 0. For the mouse 0 is left, 1 right and 2 the middle. −1 means "no button".
 
 | Name | Meaning | Default |
 |---|---|---|
 | `mouse_sensitivity` | mouse speed (§2.2) | 5 |
-| `sfx` + `_volume`, `music_volume` | loudness of sounds and of music, 0 to 15. The first name is one word | 8, 8 |
+| `sfx_volume`, `music_volume` | loudness of sounds and of music, 0 to 15 | 8, 8 |
 | `show_messages` | messages on | 1 |
 | `key_right`, `key_left`, `key_up`, `key_down` | turn and walk | arrow keys (77, 75, 72, 80) |
 | `key_strafeleft`, `key_straferight` | step sideways | `,` and `.` (51, 52) |
@@ -666,7 +685,7 @@ Cheats never work in a network game. All except `idclev` also don't work on nigh
 stands still.
 
 A cheat acts at once, between two tics, and isn't part of any command. So a recording made with cheats gets out of step, and cheats typed
-while a recording from the command line plays change its course.
+during the playback with `-playdemo` change its course.
 
 ### 9.3 Order
 
@@ -688,7 +707,7 @@ All of them act on the local player and show a message.
 | `idfa` | armor 200 of class 2, all nine weapons, every ammo at the player's maximum | "Ammo (no keys) Added" |
 | `idkfa` | the same and all six keys | "Very Happy Ammo Added" |
 | `idspispopd` in Doom 1, `idclip` in Doom II | switches walking through walls on or off | "No Clipping Mode ON" or "No Clipping Mode OFF" |
-| `idbeholdv`, `s`, `i`, `r`, `a`, `l` | in this order: invulnerability, berserk, partial invisibility, radiation suit, computer map, light visor. If the player doesn't have the power, it is given as by its item (chapter 07). If the player has it, berserk becomes 0, and any other becomes 1 and so ends on the next tic | "Power-up Toggled" |
+| `idbeholdv`, `s`, `i`, `r`, `a`, `l` | in this order: invulnerability, berserk, partial invisibility, radiation suit, computer map, light visor. If the player doesn't have the power, it is given as by its item (chapter 07). If the player has it, berserk becomes 0, and any other becomes 1. It then ends on the next tic, except the computer map, which stays on | "Power-up Toggled" |
 | `idbehold` | nothing, only the message | "inVuln, Str, Inviso, Rad, Allmap, or Lite-amp" |
 | `idchoppers` | gives the chainsaw. Invulnerability becomes 1, so it lasts a single tic, also if more was left | "... doesn't suck - GM" |
 | `idmypos` | nothing, only the message | "ang=0x*a*;x,y=(0x*x*,0x*y*)" with angle, x and y of the body in lower-case hexadecimal |
@@ -728,7 +747,7 @@ A map that the game file doesn't have is a fatal error.
 | Rule | Network game | Otherwise |
 |---|---|---|
 | a dead player comes back | at a start, the level goes on (§5.1) | the level starts again |
-| open menu | the level goes on | the level stands still, except during a recording |
+| open menu | the level goes on | the level stands still, except while a recording is played (§3.1) |
 | cheats | off | on |
 | things that the map marks as multiplayer only | are created | are left out |
 | weapons lying in the map | stay after being picked up, except in deathmatch mode 2 (chapter 07) | disappear |
@@ -759,7 +778,7 @@ save happens once.
 
 ### 10.4 Check value
 
-In a network game that isn't a recording, after a player's command was taken, and only in the first tic of each command:
+In a network game, except during playback, after a player's command was taken, and only in the first tic of each command:
 
 1. If the game clock is above 128, the check value in the command must be the one stored here for this player. Otherwise the program ends
    with "consistency failure (*x* should be *y*)",

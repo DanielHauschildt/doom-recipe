@@ -14,7 +14,7 @@ Each tic of a level does this, in order:
 
 1. Every player in the game is handled (§9), from player 0 to player 3.
 2. Every object and every mover takes its turn, in order of creation. An object's turn is §4, a mover's is in chapter 08.
-3. Moving textures, scrolling walls, the level timer and switches that return are handled (chapter 08).
+3. The level timer, animated textures and flats, scrolling walls and switches that return are handled, in this order (chapter 08).
 4. One item may come back (§8.2).
 5. The level clock goes up by 1.
 
@@ -32,8 +32,8 @@ the menu open, the first tic of a level runs only if the local player came alive
 
 ### 1.2 Turns
 
-- **Created** during step 1 or 2: the new object or mover comes last in the order and still takes its first turn in the same tic.
-  That holds for missiles, puffs, blood, fog, monsters, and a door or floor that starts to move.
+- **Created** before step 1 (chapter 01, for example the body of a reborn player) or during step 1 or 2: the new object or mover
+  comes last in the order and still takes its first turn in the same tic. That holds for missiles, puffs, blood, fog, monsters, and a door or floor that starts to move.
 - **Created** during step 3 or 4: its first turn is in the next tic.
 - **Removed**: from that moment it takes no turn. It isn't found by any rule that looks through all objects, and it isn't drawn.
   If it removes itself during its turn, the rest of the turn is dropped where §4 says so.
@@ -62,8 +62,7 @@ Two details of step 4:
 - "Next state" is the one listed for the state of step 2, also if the action has put the object into another state in between. It
   doesn't matter either if the action has removed the object.
 
-So several states of duration 0 pass at one go, each with its action. An endless chain of them is a fatal error after a million
-states.
+So several states of duration 0 pass at one go, each with its action. An endless chain of them can come only from a patch. It is a fatal error.
 
 The weapon pictures follow a similar rule with a difference (chapter 07).
 
@@ -127,9 +126,12 @@ Each step tries to move the object from where it is now, under the movement rule
 | other missile | it explodes (§6.1) |
 | anything else | x and y momentum become 0 |
 
-**Sky wall:** among the lines that this attempt touched, take the last one that lowered the ceiling limit of the attempt (chapter
-05). The attempt met a sky wall if there is such a line and the sector on its **back** has the sky as its ceiling. If a thing or a
-one-sided wall ended the attempt first, only the lines touched before that count.
+**Sky wall:** look at the ceiling line (chapter 05 §0.2) when the attempt has failed: the line that last lowered the found ceiling.
+The attempt met a sky wall if there is such a line and the sector on its **back** has the sky as its ceiling. A one-sided wall that
+ended the attempt doesn't count, only the lines touched before it. If an object ended the attempt, there is normally no ceiling line,
+because objects are tested before lines, and the missile explodes. But if the hit woke a monster that took a step at once, the ceiling
+line is the one of the **monster's** last position check. So the missile can vanish on a monster that steps near a sky wall. An
+original mistake that must be kept.
 
 The second step is tried in any case. Its length was fixed at the start, so nothing that happens in the first step changes it: not
 a slide, an explosion, a hit, or a teleport. An exploded missile is no longer a missile, so if its second step fails, the last row
@@ -139,7 +141,7 @@ applies.
 
 | Case | Effect on x and y momentum |
 |---|---|
-| has a player with the "no momentum" cheat | both become 0 |
+| has a player with the "no momentum" mark (only a saved game can set it) | both become 0 |
 | missile or charging | unchanged |
 | z is above its floor below | unchanged |
 | corpse, with x or y momentum above +¼ unit or below −¼ unit, whose floor below differs from the floor height of the sector of its center | unchanged: it slides off the ledge |
@@ -356,7 +358,8 @@ Fewer than 4 remembered deathmatch starts are a fatal error. Otherwise up to 20 
 2. Test it. If it is free, create the body there, done.
 
 After 20 failures create the body at the player's own start (number 1 to 4) of the map. If neither this map nor an earlier one had
-it, there is no body to play with: a fatal error.
+it, no body is created. While the level is being loaded that is a fatal error. Later the player keeps the old body, still waits to be
+reborn, and tries again at the start of the next tic.
 
 While the level is being loaded, players have no body yet, and the test is a different one: the start is free unless the body of a
 player with a lower number stands at exactly its x and y. Ignore players who aren't in the game. There is no fog, no sound, and no
@@ -467,7 +470,7 @@ In the air the player can turn but not push.
 **Bob.** It is (x momentum² + y momentum²) ÷ 4, with fixed-point multiplications, the division rounded down, and at most 16 units.
 It is calculated in every tic, because the weapon picture uses it too.
 
-**In the air.** If the player on ground value is no, or the player has the "no momentum" cheat: the eye height in the level is the
+**In the air.** If the player on ground value is no, or the player has the "no momentum" mark: the eye height in the level is the
 body's z + the eye height above the feet. Nothing limits it to the ceiling, an original mistake that must be kept. The eye height
 above the feet and its change stay as they are, and the rest of this section doesn't happen.
 
@@ -514,8 +517,8 @@ Ammo doesn't matter here. The change itself happens when the weapon picture allo
    - Otherwise the body turns by *small*, counter-clockwise if the difference is less than 180°, else clockwise. The red flash
      stays.
 6. Without such an attacker, the red flash counter goes down by 1 if it isn't 0.
-7. If button 2 is set, the player now waits to be reborn. This also reads the bits of a special command, and saving a game sets
-   bit 2. So saving while dead counts as pressing use.
+7. If button 2 is set, the player now waits to be reborn. This also looks at the buttons of a special command, and the one for
+   saving a game contains 2 (chapter 01). So saving while dead counts as pressing use.
 
 Nothing else of §9.2 happens: powers and the pickup flash stand still, sector specials do nothing, and a button that was held
 still counts as held.

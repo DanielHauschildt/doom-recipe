@@ -24,7 +24,7 @@ picked up first, which line acts first and which random number an effect gets. S
 ### 0.2 Results that later rules read
 
 Some rules leave results behind. There is only one set of them for the whole game, and the latest rule that sets one wins,
-whichever object it was about. They keep their values from tic to tic and from level to level.
+whichever object it was about. They keep their values from tic to tic and from level to level. When the program starts they are 0 or none.
 
 | Result | Set by |
 |---|---|
@@ -33,13 +33,13 @@ whichever object it was about. They keep their values from tic to tic and from l
 | ceiling line: the line that last lowered the found ceiling, or none | the same two |
 | touched lines and their count | the same two; the count also by crossing lines (§4.3) and by a monster that uses them (chapter 06) |
 | would fit (yes or no) | an attempted move (§4) |
-| last opening: lower edge, upper edge | every rule that looks at the opening of a line with a back side (§1.5), except sight |
+| last opening: lower edge, upper edge | every rule of this chapter that uses the opening of a line with a back side (§1.5), except sight (§13; in version 1.2 sight sets it too, chapter 16 §16.5.9), and the spreading of noise (chapter 06). Rules of other chapters and the picture don't set it |
 | last shot range | aiming (§8) and shots (§9) |
 | last aimed object | aiming |
 
 **Checks within checks.** Damage can wake a monster, and a waking monster can take a step at once (chapters 06 and 07). If that
-happens during a position check, the step's own position check overwrites the results above. Rules that run afterwards use
-the new values. This is an original mistake that must be kept, and §3.2 and §12 depend on it.
+happens during a position check, the step's own position check overwrites the results above, even if the step fails. If the step works, it also leaves
+the count of touched lines at −1 (§4.3). Rules that run afterwards use the new values. This is an original mistake that must be kept, and §3.2 and §12 depend on it.
 
 ### 0.3 Draws
 
@@ -138,7 +138,7 @@ trace or one sight check, every line is tested at most once, the first time it c
 - When a cell's objects are visited, the next one is looked up only **after** the current one was dealt with. It is whatever object now follows the
   current one in the list that the current one is in. If the current object was just linked to another cell, the visit goes on with
   the objects behind it there. If it was linked anew in the same cell, it is now at the front, and the objects behind it are visited again.
-  If it was removed or unlinked, the visit goes on with the object that followed it when it left.
+  If it was removed, the visit goes on with the object that followed it when it left. If it moved to a place outside the grid, the visit of this cell ends.
 - Objects are not remembered as visited. They can come up more than once.
 
 ## 3. Position check
@@ -177,8 +177,8 @@ Otherwise the first of these cases that applies counts. The first two are about 
 
 **Charging.** A lost soul in its charge hits whatever it touches, also an item or a decoration. Damage is roll 8 × its type's damage, with the lost soul as
 both cause and attacker. After that the checked object loses the flag charging, its momentum x, y and z become 0, and it enters its type's
-idle state. The place is blocked. The checked object is normally the lost soul. But if the damage woke the victim and the victim took a step, the
-checked object is now the **victim** (§0.2): it is stopped and sent back to its own idle state, and the lost soul keeps its charge
+first state. The place is blocked. The checked object is normally the lost soul. But if the damage woke the victim and the victim tried to take a step, the
+checked object is now the **victim** (§0.2): it is stopped and sent back to its own first state, and the lost soul keeps its charge
 for now. An original mistake that must be kept.
 
 **Missile.** In this order:
@@ -250,7 +250,7 @@ object the **count of touched lines is −1**, also if it touched none.
 A teleport placement that a crossed line tries to make sets the count to 0, even if the placement fails (§5). Then the remaining touched lines are not
 checked, and the count again ends at −1.
 
-If the move fails, the count stays as the position check left it, 0 or more. The same is true for a successful move of an object
+If the move fails, the count stays as the position check left it. That is 0 or more, except after a check within the check (§0.2), which can leave −1. The same is true for a successful move of an object
 with the flag teleporting or "no clipping". It is not reset at the start of a level, and is 0 when the program starts. The state check reads it (chapter 14).
 
 ## 5. Teleport placement
@@ -324,15 +324,18 @@ grid's origin. All cell positions are fixed-point numbers: *X*₁ in cells is �
   (its lowest 16 bits) when the end's column is lower, and raw 65536 minus that fraction when it is higher. If both columns are the same, the part is 1 and the rate 256, both fixed-point.
 - The **column guide** is the same with x and y exchanged.
 
+The walk has a fixed **direction** on each axis: one column toward the end's column and one row toward the end's row, as seen from the cell of the start. If the
+start and the end have the same column, it never changes the column, and the same holds for the row. The direction stays the same even if the walk has passed the end's column or row.
+
 At each step:
 
 1. Collect the crossings with the lines of the cell, in their order. Then, if the trace looks for objects, those with the objects of the cell, in their order.
 2. If this is the cell of the end, the walk is over.
-3. If the row guide, rounded down to a whole number, is the current row: add its rate to the row guide and go one column toward the end's column.
-4. Otherwise, if the column guide, rounded down, is the current column: add its rate to the column guide and go one row toward the end's row.
+3. If the row guide, rounded down to a whole number, is the current row: add its rate to the row guide and go one column in the direction of the walk.
+4. Otherwise, if the column guide, rounded down, is the current column: add its rate to the column guide and go one row in the direction of the walk.
 5. Otherwise stay. The next step visits the same cell again. Its lines are not tested again, but its objects are collected **again**.
 
-The walk is over after 64 steps at the latest. What was found until then counts.
+The walk is over after 64 steps at the latest. It can miss the cell of the end by a rounding error and then go on past it until that limit. What was found until then counts.
 
 ### 7.2 What is crossed
 
@@ -511,7 +514,7 @@ It gives front, back or on the line.
 
 A line of length 0 counts as vertical.
 
-In version 1.2, sight works differently (chapter 16, sight).
+In version 1.2, sight works differently (chapter 16 §16.5.9).
 
 ## 14. Two overflows
 
@@ -534,9 +537,9 @@ Each touched line from the 9th on writes the number `0x01C09C98` + 62 × (line n
 
 The changed edges count for all further lines of this position check, for the box and for the corners. The cells to visit and the place stay the same.
 
-### 14.2 More than 129 crossings
+### 14.2 More than 130 crossings
 
-The crossings of one trace are counted in the order in which they were found. From the 130th on, they change other values at the moment they are found. **Kind** is 1 for a line and 0 for an object. Values are raw.
+The crossings of one trace are counted in the order in which they were found. From the 131st on, they change other values at the moment they are found. **Kind** is 1 for a line and 0 for an object. Values are raw.
 
 | Crossing | Effect |
 |---|---|
@@ -579,7 +582,7 @@ with the 145th y and angle of player 1; with the 146th angle and type of player 
 3. A player, 32 units wide, doesn't touch walls that are exactly 32 units apart when centered between them. Any closer, and they block.
 4. Walking against a wall at a slant, the player keeps moving along it. Walking straight against a horizontal or vertical wall, the player stops.
 5. A player can pick up an item on a narrow, high pillar by walking against the pillar.
-6. After a successful walk of any normal object the count of touched lines is −1. After a blocked move it is 0 or more.
+6. After a successful walk of any normal object the count of touched lines is −1. After a blocked move it is 0 or more, unless the attempt woke a monster that then took a step.
 7. If two objects stand in the same cell, the one that moved last is tested first.
 8. A player who arrives by teleport on a monster kills it. A monster can't teleport onto another object, except on map 30.
 9. A shot into an open sky leaves no puff. A puff on a wall makes four draws, besides those for damage and spread.

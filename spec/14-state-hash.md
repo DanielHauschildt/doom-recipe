@@ -12,14 +12,16 @@ or, then multiply by `0x01000193`, keeping 32 bits.
 Every value below is written as a 32-bit number, lowest byte first. Yes is 1 and no is 0. Angles keep their 32 bits.
 
 - **State**: its number in `states.json`. An empty weapon or flash picture is −1.
-- **Object number**: objects are numbered 0, 1, 2 … in order of creation, counting only those that still exist. A reference to
-  no object, or to one that was removed, is −1.
+- **Object number**: objects are numbered 0, 1, 2 … in order of creation, counting only those that still exist. Loading a saved game
+  creates them anew, in the order of the file. A reference to
+  no object, or to one that was removed, is −1. The objects of an earlier level count as removed.
 - **Sector, flat, texture**: their numbers from chapter 03. Texture 0 means none.
 
 ## 2. When
 
 After each complete tic at the end of which a level is being played. Intermission, finale and title screens give no line.
 The level clock has already been raised.
+A paused tic also gives a line, with an unchanged level clock. The tic in which `-playdemo` reads the end marker (chapter 12) gives none.
 
 ## 3. Sections
 
@@ -70,7 +72,7 @@ numbers for types, directions and phases are in chapter 08.
 
 After the last mover comes the count of touched lines (chapter 05).
 
-**ALL:** level clock, game clock, episode, map, and the checksums of R, P, M, S, L and T.
+**ALL:** level clock, game clock before this tic (the first number of the line, §4), episode, map, and the checksums of R, P, M, S, L and T.
 
 ## 4. Output
 
@@ -100,6 +102,11 @@ The first number is the game clock before this tic: a recording starts at 0. The
 A picture belongs to a tic if it is shown after that tic and before the next. Pictures are written only while a level is played.
 The very first tic of a recording is never shown, so *n* lines give *n* − 1 pictures. If the level restarts later, its first tic
 **is** shown. The lines must be the same with and without pictures.
+
+**What a builder must get right for the pictures.** With these options every setting has its default value (chapter 01 §8.2), whatever the
+settings file says. After every tic, starting with the second, exactly one picture is drawn, also while nobody asked for it: later
+pictures depend on earlier ones and on the draws made for them. The first picture starts with a screen melt, so the 320 draws of the
+melt come after the second tic. During a melt no tic runs. Its steps are drawn, and only the finished new picture is written.
 
 ## 6. Score
 

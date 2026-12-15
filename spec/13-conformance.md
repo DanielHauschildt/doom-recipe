@@ -47,10 +47,10 @@ changes only picture or sound.
 | 24 | Icon of Sin without target spots, possible after loading a saved game | the spitter does nothing. The original crashes. No recording can get there | rare | 06 |
 | 25 | Values of a mover that no rule sets | 0. The exception is the crushing value of a stair step, which is **10** (rule 26) | game | 08 |
 | 26 | Rising stairs | a step has type 0 and crushing value 10. Whatever blocks it is hurt as by a crusher (10 damage and blood when the level clock is divisible by 4), but unlike a crusher the step goes back to its height before the tic, and tries again in the next. Going back checks the sector again, which can hurt again. A step blocked in its last move also goes back and then **stops for good**, below its goal | game | 08 |
-| 27 | Count of touched lines | after a successful move of an object that is neither teleporting nor without clipping, the count is −1, also if a crossed line teleported it. It is −1 too after a blocked monster has tried to use the lines (chapter 06 §4.1). A failed move leaves the count as the position check left it. The state check reads it | game | 05, 06 |
+| 27 | Count of touched lines | after a successful move of an object that is neither teleporting nor without clipping, the count is −1, also if a crossed line teleported it. It is −1 too after a blocked monster has tried to use the lines (chapter 06 §4.1). A failed move leaves the count as the position check left it, which can be −1 if the attempt woke a monster that then took a step. The state check reads it | game | 05, 06 |
 | 28 | Distance of sounds | full volume below 200 units, then falling over the next 1000 units to silence. This decides which sounds make display draws, and so which face the status bar shows | output | 11 |
 | 29 | Switch returning | its sound comes from about x 0, y 0 of the map, not from the switch | output | 08, 11 |
-| 30 | Wall scale | the two angles in its formula are unsigned | output | 09 |
+| 30 | Wall scale | the angles whose sine is looked up count as unsigned | output | 09 |
 | 31 | Status bar | only what changed is drawn. What is erased is restored from the empty bar. The background behind the face is chosen when the program starts; during a recording it is the one of player 0 | output | 10 |
 | 32 | Floor that takes over a neighbor's flat and special | while looking for the neighbor, the line number can run past the end of a sector's line list. It then goes on in the lists of the following sectors, which are stored one after another | rare | 08 |
 

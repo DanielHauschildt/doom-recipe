@@ -1,8 +1,9 @@
 # doom-spec: rebuild DOOM from a spec
 
 This repository is a complete behavioral specification of the DOOM engine. An agent or a
-person can use it to write a **demo-exact** reimplementation in any language **without
-looking at the original source**. The result loads a user-supplied IWAD: the free
+person can use it to write a **demo-exact** reimplementation in any language, from this
+description alone. It describes behavior only and contains no code. It was written by studying
+the original GPLv2 source, so it isn't a clean-room work and stays under GPLv2. The result loads a user-supplied IWAD: the free
 [Freedoom](https://freedoom.github.io) IWADs, or an original `DOOM.WAD`/`DOOM2.WAD`.
 
 "Exact" is measurable: every implementation writes a hash of the full game state after
@@ -47,7 +48,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
 
 ## Status
 
-- Spec: 16 chapters, about 13,000 lines. Data tables were extracted and checked.
+- Spec: 17 chapters, about 7,900 lines, behavior only. Data tables were extracted and checked.
 - Many claims that the agents wrote from memory have been checked against Chocolate
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).

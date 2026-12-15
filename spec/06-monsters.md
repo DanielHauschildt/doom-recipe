@@ -76,8 +76,8 @@ While idle, a monster repeats the following check. It first sets its loyalty to 
 
 On waking it plays its see-sound, if its type has one, and then enters its see-state:
 
-- For the three zombie see-sounds (`posit1` to `posit3`), one draw modulo 3 picks one of them.
-- For the two imp see-sounds (`bgsit1`, `bgsit2`), one draw modulo 2 picks one.
+- For the three zombie see-sounds (`posit1` to `posit3`), one draw modulo 3 picks one of them, 0 being the first.
+- For the two imp see-sounds (`bgsit1`, `bgsit2`), one draw modulo 2 picks one in the same way.
 - Other types make no draw.
 - The spider mastermind and the cyberdemon are heard at full volume everywhere. All other sounds come
   from the monster.
@@ -92,6 +92,9 @@ For each slot:
 1. A slot without a player is skipped and counts for nothing.
 2. The search ends without a result if the slot is the last slot, or if two slots with players were
    already examined in this search. The last slot itself is never examined.
+   If the last slot has no player, rule 1 applies and the search goes round again. Example: only player 0 plays and
+   the search starts at slot 0. The last slot is 3, which is empty. A player who fails is examined at slot 0, again at
+   slot 0 after a full round, and the third time slot 0 comes up the search ends there.
 3. The slot now counts as examined. It fails if the player has no health left, or if the monster
    can't see the player.
 4. If the monster looks only ahead, it also fails when the player is behind it, unless the distance
@@ -190,7 +193,7 @@ An awake monster does the following each time it enters a chase state. Each "don
    angle, read as a signed number, is positive. At exactly 180° the difference is negative, so it turns
    counter-clockwise.
 4. **Lost target.** If it has no target, or the target doesn't have the flag shootable: look for a player all around
-   (§2.1). If one is found, done. Otherwise return to the idle state, done.
+   (§2.1). If one is found, done. Otherwise return to the type's first state, done.
 5. **Pause after an attack.** If it just attacked (just attacked): clear the flag. Unless the skill
    is nightmare or fast monsters are on, choose a new direction (§4.3). Done.
 6. **Melee.** If its type has a melee state and the target is within melee reach: play the attack
@@ -204,7 +207,7 @@ An awake monster does the following each time it enters a chase state. Each "don
    step first. Otherwise take a step, and choose a new direction if the step fails.
 10. **Noise.** If its type has an active sound: make one draw, and play the sound if it is below 3.
 
-"Multiplayer game" includes the playback of a multiplayer demo.
+Playing back a recording of a network game also counts as a network game (chapter 01).
 
 Three monsters make a sound and then chase by the same rules: `hoof` and `metal` for the two
 kinds of cyberdemon and mastermind footstep, and `bspwlk` for the arachnotron (§12).
@@ -307,7 +310,8 @@ Every shot is launched straight at the target by the normal missile rule. A turn
 angle changed, and its x and y momentum set from the new angle and the type's speed. Its vertical
 momentum stays. This also applies to a shot that exploded at launch. Turning the monster itself doesn't
 affect the shots. The volleys never check whether there is a target. If there is
-none, which can happen after loading a savegame, act as if it were an unshadowed object at x 0, y 0, height 0.
+none, which can happen after loading a saved game, the monster doesn't turn (§6.1), and the shots fly as if the target were an
+unshadowed object at x 0, y 0, height 0.
 
 ### 6.6 Arch-vile
 
@@ -337,7 +341,7 @@ If none fits, it chases as usual (§5). A raised monster counts as a kill again 
 crushed by a door or ceiling has height and radius 0 and keeps them when raised. It then walks through
 things and bullets miss it: the well-known ghost.
 
-**Fire attack.** It starts with `vilatk`. Then:
+**Fire attack.** It starts with `vilatk`, also without a target. Then:
 
 - **Marking the victim.** Face the target. Create arch-vile fire at x = target x, y = **target x** (an original
   mistake that must be kept) and the target's height. The fire becomes the arch-vile's second target. The fire's
@@ -384,8 +388,8 @@ To spit one:
 - **Pain:** play the pain sound if the type has one.
 - **Becoming passable:** clear solid.
 - **Death cry:** if the type has no death sound, nothing. For the zombie sounds (`podth1` to
-  `podth3`) one draw modulo 3 picks one, and for the imp sounds (`bgdth1`, `bgdth2`) one draw
-  modulo 2. Others make no draw. Mastermind and cyberdemon are heard everywhere at full volume.
+  `podth3`) one draw modulo 3 picks one, 0 being the first, and for the imp sounds (`bgdth1`, `bgdth2`) one draw
+  modulo 2 in the same way. Others make no draw. Mastermind and cyberdemon are heard everywhere at full volume.
 - **Being blown apart:** play `slop`.
 - **Player's death cry:** `pldeth`, or `pdiehi` in Doom II when health is below −50.
 - **Explosion** of rockets and barrels: a blast of 128 at the object (chapter 05). To blame is the object's
@@ -448,7 +452,7 @@ level ends. They are real rockets without an owner.
    current **state** (3), each division cutting off toward zero.
 5. Play `bospit` for everyone.
 
-The original crashes if there are no spots or if the y momentum is 0.
+If there are no spots, the spitter does nothing. (The original crashes then, and also if the y momentum is 0.)
 
 **Flying cube.** On entering each flight state it lowers its reaction time by 1 and goes on unless it is now
 exactly 0. One of these states plays `boscub` first. A cube that starts at 0 or less flies forever. At 0 it arrives (without a target spot, act as if the spot were at 0, 0, 0):

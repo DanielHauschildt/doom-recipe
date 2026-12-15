@@ -56,8 +56,18 @@ starts already moves in the same tic.
 
 ### 0.4 Stored values
 
-Chapter 14 checks the values of every mover. A value that this chapter doesn't mention for a mover is **0**.
-"Crushing" is 0 for no and 1 for yes; stairs have 10 (§6.3).
+Chapter 14 checks the values of every mover, from its creation on. A value that this chapter doesn't mention for a mover is **0**, and
+a value changes only when a rule says so. "Crushing" is 0 for no and 1 for yes; stairs have 10 (§6.3). These are easy to miss:
+
+| Mover | Value | At creation | Later |
+|---|---|---|---|
+| door | remaining wait | 0, except for the doors of §5.5 | counts only while the door waits. It is 0 when a normal wait is over |
+| floor | new special, new flat | 0. Types 6 and 11 store them (§6.2, §6.4). Stair steps and the donut's hole have 0 too | stay, apart from the mistake in §5.4 |
+| ceiling | direction before the pause | 0 | set by each pause (§7.3), and stays after the ceiling goes on |
+| lift | count | 0 | §8.2 |
+| lift | phase before the pause | 0 | set by each pause (§8.3), and stays after the lift goes on |
+
+Only floors of types 6 and 11 ever give their new special and new flat to the sector (§6.1). In all others the two are only stored numbers.
 
 ## 1. When specials work
 
@@ -241,7 +251,8 @@ Damage comes only when the level clock is divisible by 32. It is dealt to the pl
 - **9:** the player's count of secrets rises by 1 and the special becomes 0.
 - **11:** first the cheat "cannot be hurt" is switched off. Then 20 damage as above; the suit doesn't help. Then, also in tics
   without damage, the level ends if the player's health is 10 or less.
-- Every other special is a fatal error. One that the start of the level sets to 0 can still occur here if a floor rule copies a special from another sector (§6.2).
+- Every other special is a fatal error, also one that a floor rule has copied from another sector (§6.2). The specials that the start
+  of the level sets to 0 are gone from all sectors by then, so they can't be copied.
 
 A 9 that is copied like this can be found as a secret, but isn't part of the number of secrets in the level.
 
