@@ -72,7 +72,8 @@ numbers for types, directions and phases are in chapter 08.
 
 After the last mover comes the count of touched lines (chapter 05).
 
-**ALL:** level clock, game clock before this tic (the first number of the line, §4), episode, map, and the checksums of R, P, M, S, L and T.
+**ALL:** level clock, game clock before this tic (the first number of the line, §4), episode, map, and the checksums of R, P, M, S, L and T. For R that is the checksum of the position as one value, although the
+line shows the plain position.
 
 ## 4. Output
 
@@ -96,8 +97,9 @@ The first number is the game clock before this tic: a recording starts at 0. The
 | `-statedump <tic>` | also write all values of section 3 for that game clock as JSON to `<file>.<tic>.json`, for finding differences |
 | `-maxtics <n>` | stop after *n* tics |
 | `-framedump <tic> <file>` | write the picture that belongs to that line: 64000 bytes of palette numbers, 320 × 200, row by row from the top, then the 768 bytes (red, green, blue) of the palette shown. Gamma level 0, and the lowest two bits of each color value are 0 |
+| `-audioout <file.wav>` | optional: the sound effects as 16-bit stereo with 11025 Hz, exactly 315 samples per channel for each picture that `-videoout` writes |
 | `-videoout <file>` | write the picture of every tic as 24-bit RGB, 320 × 200, one after the other. During a screen melt, only the last picture of the tic |
-| `-screenblocks <n>`, `-detail <0 or 1>` | view size and low detail. Default: 9, and 0 for high detail |
+| `-screenblocks <n>`, `-detail <0 or 1>` | view size, 3 to 11, and low detail. Default: 9, and 0 for high detail |
 
 A picture belongs to a tic if it is shown after that tic and before the next. Pictures are written only while a level is played.
 The very first tic of a recording is never shown, so *n* lines give *n* − 1 pictures. If the level restarts later, its first tic
