@@ -191,11 +191,11 @@ Columns: **ID**; **file:function**; **condition (true side)**; **true side → e
 | ID | file:function | condition | behaviour (true → else) | Sync? |
 |---|---|---|---|---|
 | S1 | p_mobj.c:P_ZMovement | `ULT` | lost soul hitting the floor reverses `momz` **before** the landing code (real bounce) → reverses it **after** `momz` was zeroed (no bounce when falling; reverses an upward `momz`) | **yes** |
-| S2 | p_enemy.c:CheckBossEnd (A_BossDeath, non-commercial only) | `ULT` | per-episode boss types (E1 baron, E2 cyber, E3 spider, E4M6 cyber, E4M8 spider) → any boss on map 8, but a baron only in episode 1 | **yes** |
-| S3 | p_enemy.c:P_CheckMeleeRange | `< 1.5` | range `MELEERANGE` → `MELEERANGE − 20·FRACUNIT + target.info.radius` | **yes** |
-| S4 | p_enemy.c:A_Chase | `> 1.2` | threshold reset to 0 when the target is gone or dead, else decrement → always decrement | **yes** |
-| S5 | p_enemy.c:A_SargAttack | `>= 1.5` | require `P_CheckMeleeRange` → no range check | **yes** |
-| S6 | p_enemy.c:A_SargAttack | `V12` | `P_LineAttack(actor, actor.angle, MELEERANGE, 0, damage)` → `P_DamageMobj(target, actor, actor, damage)` | **yes** |
+| S2 | last boss (non-commercial only) | `ULT` | per-episode boss types (E1 baron, E2 cyber, E3 spider, E4M6 cyber, E4M8 spider) → any boss on map 8, but a baron only in episode 1 | **yes** |
+| S3 | melee reach | `< 1.5` | 64 units → 44 units + radius of the victim's type | **yes** |
+| S4 | loyalty | `> 1.2` | threshold reset to 0 when the target is gone or dead, else decrement → always decrement | **yes** |
+| S5 | demon bite | `>= 1.5` | reach check → no reach check | **yes** |
+| S6 | demon bite | `V12` | `P_LineAttack(actor, actor.angle, MELEERANGE, 0, damage)` → `P_DamageMobj(target, actor, actor, damage)` | **yes** |
 | S7 | p_inter.c:P_DamageMobj | `< 1.5` | a monster can retarget itself (`source == target` allowed) → not allowed | **yes** |
 | S8 | p_inter.c:P_KillMobj | `== exe_chex` | no item drop at all → normal drop | **yes** |
 | S9 | p_map.c:PIT_ChangeSector | `> 1.2` | crushed corpse loses `MF_SOLID` → keeps it | **yes** |
@@ -307,72 +307,35 @@ caught it, or it was flying level) gets `momz := -momz`. A positive value theref
 negative. This is the "raising floor reverses momentum" bug. The same applies to any mobj
 with `MF_SKULLFLY`.
 
-### 16.5.2 S2 — A_BossDeath for non-commercial games
+### 16.5.2 S2 — last boss outside Doom II (chapter 06 §7.1)
 
-The commercial part and everything after the type check (living player, other bosses,
-victory actions) is as in chapter 06. The non-commercial check is:
+Only the choice of which boss counts depends on the version. The other conditions and what happens
+afterwards are as in chapter 06, and so is all of Doom II.
 
-```
-CheckBossEnd(type):
-    if gameversion < exe_ultimate:
-        if gamemap != 8: return false
-        if type == MT_BRUISER and gameepisode != 1: return false
-        return true                                       // any boss type on map 8
-    else:
-        switch gameepisode:
-          1: return gamemap == 8 and type == MT_BRUISER
-          2: return gamemap == 8 and type == MT_CYBORG
-          3: return gamemap == 8 and type == MT_SPIDER
-          4: return (gamemap == 6 and type == MT_CYBORG) or (gamemap == 8 and type == MT_SPIDER)
-          default: return gamemap == 8
-A_BossDeath(mo):
-    if gamemode == commercial: (chapter 06)
-    else if !CheckBossEnd(mo.type): return
-    ...
-```
+- From Ultimate Doom on: the table in chapter 06 §7.1.
+- Before: any boss type counts on map 8 of any episode, except that a baron counts only in episode 1.
+  On other maps nothing happens.
 
-"Boss" here means any type whose death state calls `A_BossDeath`: mancubus, baron,
+"Boss" here means any type whose death states name the action `A_BossDeath`: mancubus, baron,
 spider, arachnotron and cyberdemon. Before Ultimate, a cyberdemon dying on E1M8 runs the
-episode 1 action (lower tag 666). After all of its kind are dead, so does a mancubus on
-E3M8.
+episode 1 action (lower tag 666), and a mancubus dying on E3M8 ends the level. Both need all others of
+their kind to be dead.
 
-### 16.5.3 S3 — P_CheckMeleeRange
+### 16.5.3 S3 — melee reach (chapter 06 §3.1)
 
-```
-if actor.target == null: return false
-pl := actor.target
-dist := P_AproxDistance(pl.x - actor.x, pl.y - actor.y)
-range := (gameversion < exe_doom_1_5) ? MELEERANGE
-                                      : MELEERANGE - 20*FRACUNIT + pl.info.radius
-if dist >= range: return false
-return P_CheckSight(actor, actor.target)
-```
+Before v1.5 the limit is 64 units for every victim. From v1.5 on it is 44 units plus the radius of the
+victim's type. Everything else in the rule is the same.
 
-### 16.5.4 S4 — A_Chase threshold
+### 16.5.4 S4 — loyalty to a target (chapter 06 §5 step 2)
 
-```
-if actor.threshold != 0:
-    if gameversion > exe_doom_1_2 and (actor.target == null or actor.target.health <= 0):
-        actor.threshold := 0
-    else:
-        actor.threshold -= 1
-```
+In v1.2 a threshold that is not 0 always goes down by 1. Later versions set it to 0 when the target is
+missing or has no health.
 
-### 16.5.5 S5 and S6 — A_SargAttack
+### 16.5.5 S5 and S6 — bite of the demon and spectre (chapter 06 §6.3)
 
-```
-if actor.target == null: return
-A_FaceTarget(actor)
-if gameversion >= exe_doom_1_5:
-    if !P_CheckMeleeRange(actor): return
-damage := ((P_Random() % 10) + 1) * 4                    // [RNG]
-if gameversion <= exe_doom_1_2:
-    P_LineAttack(actor, actor.angle, MELEERANGE, 0, damage)   // slope 0, hitscan (ch05)
-else:
-    P_DamageMobj(actor.target, actor, actor, damage)
-```
-
-In v1.2 the `P_Random` call happens even when the target is out of reach.
+- Before v1.5 there is no reach check: the damage roll (10 × 4) always makes its draw.
+- In v1.2 the bite is then fired like a bullet (chapter 05) along the demon's angle, with slope 0, a range of
+  64 units and the rolled damage. Later versions deal the damage to the target directly.
 
 ### 16.5.6 S7 — P_DamageMobj retarget
 
@@ -641,15 +604,16 @@ P_TryMove (success, thing has neither MF_TELEPORT nor MF_NOCLIP):
         ld := spechit[numspechit]
         ... (cross test, P_CrossSpecialLine)
     // numspechit == -1 here
-P_Move (after a failed P_TryMove, numspechit != 0): same loop, ends at -1
+a monster's blocked step that goes on to use the touched lines (chapter 06 §4.1, case 3): also ends at -1
+  (in cases 1 and 2 the count stays as the attempt left it)
 ```
 
 - This holds even when `P_CrossSpecialLine` teleports the thing. `P_TeleportMove` sets
   `numspechit := 0`, so the next test sees 0 and leaves −1.
 - With `MF_TELEPORT` or `MF_NOCLIP`, the loop is skipped and `numspechit` keeps the count
   from `P_CheckPosition`.
-- A failed `P_TryMove` leaves the count from `P_CheckPosition`. Then either `P_Move` runs
-  its loop, or the value stays until the next `P_CheckPosition` / `P_TeleportMove`.
+- A failed `P_TryMove` leaves the count from `P_CheckPosition`. Then either a monster's blocked step
+  uses the lines (chapter 06 §4.1), or the value stays until the next `P_CheckPosition` / `P_TeleportMove`.
 - Spec 14 hashes `numspechit` at the end of section T as `h_i32`. −1 is hashed as
   `0xFFFFFFFF`, and it appears after almost every tic in which something moved.
 
@@ -676,7 +640,7 @@ P_Move (after a failed P_TryMove, numspechit != 0): same loop, ends at -1
 | 05, P_TryMove pseudocode | `while numspechit > 0: numspechit--` … | `while (numspechit--)` post-decrement; leaves −1 (§16.6.2) |
 | 05, P_TryMove notes | "The loop then ends (`numspechit` is 0; C leaves it at −1, harmless because every user resets it first)" | it ends at −1 in every case, and −1 is hashed (ch14 T); it is not harmless |
 | 06, A_BossDeath | the per-episode switch shown as the only non-commercial rule | that is the `gameversion >= exe_ultimate` rule; before Ultimate use §16.5.2 (any boss on map 8, baron only in E1) |
-| 06, P_CheckMeleeRange / A_Chase / A_SargAttack | unconditional v1.5+ rules | correct for ≥ 1.5; v1.2 differs (§16.5.3–16.5.5) |
+| 06, melee reach, loyalty, demon bite | unconditional v1.5+ rules | correct for ≥ 1.5; v1.2 differs (§16.5.3–16.5.5) |
 | 08, §8.3 EV_BuildStairs note | "Stair floors do **not** set `type` or `crush` … Implement them as `crush := false`" | the reference sets `type := lowerFloor (0)` and `crush := 10` on every step; `texture`, `newspecial` = 0 (§16.6.1) |
 | 08, §17 Open issues | "Recommended: zero-initialize … For the stair `crush` field this matches the observed behaviour (stairs do not crush)." | stairs have `crush = 10`: they **do** damage things (10 hp every 4th tic) but back off when blocked |
 | 08, §2 P_FindNextHighestFloor | linuxdoom stop-at-20 rule | ch13 #9 rule (22 entries, 23rd fatal); empty list → `currentheight` (≥ v1.5) or 0 (v1.2) |

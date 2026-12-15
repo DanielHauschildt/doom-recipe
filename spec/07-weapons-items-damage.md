@@ -3,7 +3,7 @@
 Source: `p_pspr.c`, `d_items.c`, `p_inter.c`, plus the three shotgun actions that live in
 `p_enemy.c`. Notation follows `00-conventions.md`. **[RNG]** marks each `P_Random()` call, in
 the order the calls happen. For `P_Random()-P_Random()`, the left operand is drawn first
-(see chapter 06 §0.5; that order is flagged as needing demo confirmation). The RNG cost
+(see chapter 06 §0.5). The RNG cost
 of helpers (`P_SpawnMobj` = 1, puff, blood, missile spawn) is listed in chapter 06 §0.4.
 
 ---

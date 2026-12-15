@@ -37,7 +37,7 @@ Trigger entry points:
   `line->special != 0`, it calls `P_CrossSpecialLine(linenum, oldside, thing)`. Here
   `oldside` is the side the thing came **from**: 0 = front, 1 = back.
 - **Use.** `PTR_UseTraverse` calls `P_UseSpecialLine(usething, line, side)`. Here `side` is
-  1 when the user's origin is on the back side of the line. Monsters call it from `P_Move`
+  1 when the user's origin is on the back side of the line. Monsters call it from a blocked step
   (chapter 06) for every line in `spechit[]` after a blocked move, always with `side = 0`.
   The return value matters there: if any call returns true, the move counts as "good".
 - **Gun.** `PTR_ShootTraverse` (chapter 05) calls `P_ShootSpecialLine(shootthing, line)`
@@ -423,7 +423,7 @@ return true          // for any special that reaches the switch, even if nothing
 ```
 Monsters call with side 0 whatever their real side, so they can work a door line from
 either side. A monster returns **true** for 32/33/34 even though `EV_VerticalDoor` refuses
-it at the key check. `P_Move` then counts the move as "good" (chapter 06).
+it at the key check. The monster's step then counts as a success (chapter 06 §4.1).
 
 | # | Trig | Mon | Action | Speed | Notes |
 |---|---|---|---|---|---|

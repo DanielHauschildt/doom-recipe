@@ -191,3 +191,9 @@ Chapters no longer point to this file, reference hashes/frames or `tools/referen
 - 01 §8.3: the fog of a respawning player uses the DOS signed-index bug. The chapter had the clean
   version. First seen in freedoom1 DEMO2 under SUPERHOT and NECROMANCER, at tic 1289 in both.
 - 14: only the first tic of the demo has no frame, not the first tic of every level.
+
+## 2026-12-15: ch06 in plain rules (branch plain-monsters)
+
+Rewrote chapter 06 from pseudocode into rules in plain language and removed the monster code from ch02 and
+ch16. An independent comparison with the original found 4 errors and 10 ambiguities, all fixed before the
+first build. Not yet proven by a build.

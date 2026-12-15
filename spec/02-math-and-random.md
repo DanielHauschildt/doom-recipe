@@ -295,8 +295,8 @@ M_ClearRandom():
   `P_Random() & m` are straightforward.
 - The two generators share the table but have independent indices. `M_Random` must
   never be used by game logic, and cosmetic/UI code must never call `P_Random`.
-  (Note: some `P_Random` calls *do* only select sounds — `A_Look`, `A_Scream`,
-  `A_Chase` active sound — but they still advance the play index and therefore must be
+  (Note: some `P_Random` calls *do* only select sounds — a monster waking, dying or
+  muttering, chapter 06 — but they still advance the play index and therefore must be
   kept.)
 - **When cleared:** only in `G_InitNew` (both indices). `G_InitNew` is reached from
   `G_DoNewGame` (menu new game, `-warp`/autostart), `G_DoPlayDemo` (start of demo
@@ -328,8 +328,7 @@ is true; in `P_Random() > 200 || cond` the call always happens.
 
 ### P_Random call-site index
 
-Every direct call of `P_Random` in linuxdoom-1.10 (grep), in source order within each
-file. "×2" means a `(P_Random() - P_Random())` pair (left first). Conditions summarise
+Every direct call of `P_Random` outside the monster rules. "×2" means a `(P_Random() - P_Random())` pair (left first). Conditions summarise
 when the call is reached; the owning chapter gives full context.
 
 **Implicit call:** `P_SpawnMobj` (p_mobj.c) calls `P_Random()` **once for every object
@@ -340,30 +339,7 @@ at that point in its sequence.
 | File | Function | Expression | Notes / when reached |
 |---|---|---|---|
 | g_game.c | `G_DeathMatchSpawnPlayer` | `P_Random() % selections` | up to 20 tries, one per try (then `P_SpawnPlayer` → spawn) |
-| p_enemy.c | `P_CheckMissileRange` | `P_Random() < dist` | after LOS/reaction checks |
-| p_enemy.c | `P_TryWalk` | `movecount = P_Random() & 15` | only if `P_Move` succeeded |
-| p_enemy.c | `P_NewChaseDir` | `P_Random() > 200 \|\| …` | always when reached (first operand) |
-| p_enemy.c | `P_NewChaseDir` | `P_Random() & 1` | search direction choice, when earlier tries failed |
-| p_enemy.c | `A_Look` | `sfx_posit1 + P_Random()%3` | seesound is posit1/2/3 |
-| p_enemy.c | `A_Look` | `sfx_bgsit1 + P_Random()%2` | seesound is bgsit1/2 |
-| p_enemy.c | `A_Chase` | `activesound && P_Random() < 3` | only if `info->activesound != 0` |
-| p_enemy.c | `A_FaceTarget` | ×2 `<< 21` | only if target has `MF_SHADOW` |
-| p_enemy.c | `A_PosAttack` | ×2 `<< 20`; then `(P_Random()%5+1)*3` | angle first, damage second |
-| p_enemy.c | `A_SPosAttack` | per pellet (3): ×2 `<< 20`, then `%5` damage | |
-| p_enemy.c | `A_CPosAttack` | ×2 `<< 20`, then `%5` damage | |
-| p_enemy.c | `A_CPosRefire` | `P_Random() < 40` | after `A_FaceTarget` |
-| p_enemy.c | `A_SpidRefire` | `P_Random() < 10` | after `A_FaceTarget` |
-| p_enemy.c | `A_TroopAttack` | `(P_Random()%8+1)*3` | melee only |
-| p_enemy.c | `A_SargAttack` | `((P_Random()%10)+1)*4` | melee only |
-| p_enemy.c | `A_HeadAttack` | `(P_Random()%6+1)*10` | melee only |
-| p_enemy.c | `A_BruisAttack` | `(P_Random()%8+1)*10` | melee only |
-| p_enemy.c | `A_Tracer` | `th->tics -= P_Random()&3` | smoke; after `P_SpawnPuff` and smoke spawn; only when `(gametic & 3) == 0` |
-| p_enemy.c | `A_SkelFist` | `((P_Random()%10)+1)*6` | melee only |
-| p_enemy.c | `A_Scream` | `sfx_podth1 + P_Random()%3` | deathsound podth1/2/3 |
-| p_enemy.c | `A_Scream` | `sfx_bgdth1 + P_Random()%2` | deathsound bgdth1/2 |
-| p_enemy.c | `A_BrainScream` | per x step: `z = 128 + P_Random()*2*FRACUNIT`; spawn; `momz = P_Random()*512`; `tics -= P_Random()&7` | |
-| p_enemy.c | `A_BrainExplode` | ×2 `*2048` (x); `z` as above; spawn; `momz`; `tics&7` | |
-| p_enemy.c | `A_SpawnFly` | `r = P_Random()` | after fog spawn, before monster spawn |
+| – | monsters | see chapter 06 | every draw is listed there, in order, with the rule that makes it |
 | p_inter.c | `P_KillMobj` | `target->tics -= P_Random()&3` | after death state set; (item drop spawn follows) |
 | p_inter.c | `P_DamageMobj` | `… && (P_Random()&1)` | "fall forwards": last term of `&&` chain |
 | p_inter.c | `P_DamageMobj` | `P_Random() < painchance && !SKULLFLY` | always when target survives |
