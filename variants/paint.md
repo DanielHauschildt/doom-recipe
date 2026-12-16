@@ -21,7 +21,7 @@ A level is won in one of two ways:
    1050 tics. The text `ALL CLEAR` is shown, and below it `HOLD USE TO LEAVE`. In each later tic the countdown goes down by 1, and for
    each player the number of tics in a row with use pressed is counted, starting at 0. Both stand still while the level does. At 0, or when one of these numbers is 35, the
    level is completed as by a normal exit, unless it has already been completed in this tic. If a new monster appears, the
-   countdown stops, and it starts again at 1050 once that one has surrendered too. Until the end, every exit works as usual, also
+   countdown stops, the numbers for held use become 0, and it starts again at 1050 once that one has surrendered too. Until the end, every exit works as usual, also
    the secret one.
 
 **Giving up.** A player who is stuck can start the level again. In a game that isn't a network game, a counter goes up by 1 in
@@ -94,6 +94,8 @@ weapons.
 - **Where it hits** is the hit point of chapter 05 §9, also if there is no puff because of the sky.
 - In front of the player means along the body's angle, at the moment of the blow, before the body turns. If a line without back
   side or with an opening of 0 or less is in between, the place is the player's own.
+- A missile that disappears in the sky (chapter 04 §4.1) doesn't explode and makes no splat there.
+- A shot of the plasma rifle or the BFG without an owner still paints for you, but gives no points.
 - The splats under a flying shot come once per turn, after step 1 of chapter 04 §4, if it still has the flag missile. Its launch
   makes none.
 - The second attack of the chaingun and of the chainsaw needs paint too. With less than the weapon needs it does nothing: no draw,
@@ -140,7 +142,7 @@ its ready state with less than 100 on the meter and no next weapon, the same cho
 right before step 3 of chapter 07 §2.3.
 
 A BFG pickup gives no paint. It is refused if the meter is 100. Otherwise the meter becomes 100 and the pickup is removed, also in
-network games. In the shareware game nobody owns the BFG, and the meter and its points stay 0.
+network games. In the shareware game nobody owns the BFG, a BFG pickup is refused, and the meter and its points stay 0.
 
 ## 4. Monsters
 
@@ -161,6 +163,8 @@ of dying**, it surrenders:
 From then on it stands there until the level ends. It falls to the floor if it was in the air, and moves along with floors.
 Everything passes through it. It isn't a corpse, so no arch-vile raises it, step 4 of chapter 04 §4 is left out for it, also on
 nightmare, and of the squeeze check (chapter 05 §12) only steps 1 and 2 apply to it.
+
+A lost soul that has surrendered still counts for the pain elemental's limit of lost souls (chapter 06).
 
 This holds whatever took the last health, also a crusher, an arriving teleport or another monster. The Icon of Sin, its cubes and
 barrels stay as in the original.
@@ -252,6 +256,9 @@ push or a draw.
 
 ## 7. Look
 
+People judge the look by eye, as there are no reference pictures. The colors, sizes, numbers and times named here are exact. Patterns are free: the waves of edges,
+spots, blotches, drops, the flag and the splashes on the screen.
+
 Paint never hides what is there: the texture below stays visible. The numbers of colors here are those of `PLAYPAL`. Orange is 208
 to 223 and blue is 192 to 207, both from light to dark.
 
@@ -278,12 +285,12 @@ to 223 and blue is 192 to 207, both from light to dark.
 
 **On the screen.** At the upper right, in the small font, three lines: `PAINT` with the share that is yours in percent, `LEFT`
 with the number of monsters that haven't surrendered, and `STORM` with the meter. In the status bar the tank stands where the ammo
-was.
+was, with every weapon, also with the fist.
 
 **Share.** It is the number of squares of yours × 100 ÷ the number of squares inside the level, rounded down.
 
 **Intermission.** The row for kills counts surrenders. Below the secrets comes one more row, `PAINTED` in the small font and the
-share in percent, which counts up like the others, after the secrets.
+share in percent, which counts up like the others, after the secrets. This row is only on the page for a single player.
 
 **Sound.** All sounds stay as they are, except that `slop` and the death sounds of monsters are never played.
 

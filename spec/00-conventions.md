@@ -17,6 +17,39 @@ Picture and sound must match too, but they never influence the game.
 **Order matters.** When a rule lists effects, they happen in that order. If one effect ends a rule early, the later
 ones don't happen. "Nothing happens" means no effect and no random draw.
 
+### 1.1 Exact, exact result, or free
+
+Every rule of this description and of a variant is one of three kinds:
+
+| Kind | What it means | Where it applies |
+|---|---|---|
+| **exact** | the bytes, lines and names themselves are given | everything that other programs or people exchange with the game: game files, recordings, saved games, the command line, the lines of the state check, picture and sound files |
+| **exact result, free method** | what comes out must be the same in every possible case, not only in the recordings. How it is worked out doesn't matter | **every rule that isn't marked otherwise** |
+| **free** | the builder decides | only what is called *free* or *undefined* |
+
+**What comes out** is: the lines of the state check, every picture that is shown or written, which sounds start and stop with which volume and direction,
+recordings, saved games, and the messages the player reads.
+
+**What doesn't come out**, and is therefore up to the builder: how values are stored, in which order things are worked out, what is remembered instead of being worked
+out again, and how many things happen at the same time. Numbered steps tell which effect comes before which. Steps may be merged, swapped or left out if no result
+can ever differ. Before you do that, look at four things that are easy to miss:
+
+1. **Draws.** Their number and order decide all later draws, in both sequences.
+2. **The order of creation** of objects and movers, and the order in which they take their turns.
+3. **Values that a later rule reads:** the results that outlive a rule (§5), and the content of the previous picture (chapter 09).
+4. **Original mistakes,** such as overflows. They count as results.
+
+**These are free:**
+
+| Subject | Chapter |
+|---|---|
+| window, size of the window, devices, folders, and where settings are kept | 01 §8.2 |
+| output rate, resampling and smoothing of sounds | 11 §6.2 |
+| the synthesizer that plays the music | 11 §8 |
+| the layout of the JSON file for finding differences | 14 §5 |
+| speed, as long as a person can play at 35 tics per second | |
+| everything called *undefined* | 00 §5 |
+
 ## 2. Numbers
 
 - **Whole numbers** in game rules have 32 bits with a sign and **wrap around** when they overflow. Never use

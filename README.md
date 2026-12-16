@@ -22,7 +22,7 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
 | `variants/` | New behavior, one file per game variant. See `variants/README.md` for how spec, variant, build and artifact depend on each other |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |
-| `reference-hashes/` | Reference hashes for all 8 Freedoom demos (52,897 tics) |
+| `reference-hashes/` | Reference hashes for all 8 Freedoom demos (38,897 tics) |
 | `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
 | `tools/reference/` | Builds the reference port (Chocolate Doom + state hash) |
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
@@ -51,7 +51,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
 
 ## Status
 
-- Spec: 17 chapters, about 7,900 lines, behavior only. Data tables were extracted and checked.
+- Spec: 17 chapters, about 7,800 lines, behavior only. `spec/00` §1.1 says what must be exact and what is free. Data tables were extracted and checked.
 - Many claims that the agents wrote from memory have been checked against Chocolate
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).

@@ -95,12 +95,14 @@ Episode and map are always written as `E`*e*`M`*m*, without zeros in front, also
 | `-playdemo <lump or file>` | play a recording, then exit |
 | `-nodraw` | no picture and no sound; the game stays the same |
 | `-statehash <file>` | write the lines of section 4 |
-| `-statedump <tic>` | also write all values of section 3 for that game clock as JSON to `<file>.<tic>.json`, for finding differences |
+| `-statedump <tic>` | also write all values of section 3 for that game clock as JSON to `<file>.<tic>.json`, for finding differences. `<file>` is the one of `-statehash`; without that option the name is free. The layout of the JSON is free |
 | `-maxtics <n>` | stop after *n* tics |
 | `-framedump <tic> <file>` | write the picture that belongs to that line: 64000 bytes of palette numbers, 320 × 200, row by row from the top, then the 768 bytes (red, green, blue) of the palette shown. Gamma level 0, and the lowest two bits of each color value are 0 |
-| `-audioout <file.wav>` | optional: the sound effects as 16-bit stereo with 11025 Hz, exactly 315 samples per channel for each picture that `-videoout` writes |
+| `-audioout <file.wav>` | optional: the sound effects as 16-bit stereo with 11025 Hz, exactly 315 samples per channel for each picture that `-videoout` writes. The first samples belong to the first picture. What would be heard while no picture is written is left out |
 | `-videoout <file>` | write the picture of every tic as 24-bit RGB, 320 × 200, one after the other. During a screen melt, only the last picture of the tic |
-| `-screenblocks <n>`, `-detail <0 or 1>` | view size, 3 to 11, and low detail. Default: 9, and 0 for high detail |
+| `-screenblocks <n>`, `-detail <0 or 1>` | view size, 3 to 11, and low detail. Default: 9, and 0 for high detail. Other values are undefined |
+
+Without `-nodraw`, `-videoout` and `-framedump`, a recording is played in the window at normal speed. A program without a window may play it as with `-nodraw`.
 
 A picture belongs to a tic if it is shown after that tic and before the next. Pictures are written only while a level is played.
 The very first tic of a recording is never shown, so *n* lines give *n* − 1 pictures. If the level restarts later, its first tic
@@ -109,7 +111,7 @@ The very first tic of a recording is never shown, so *n* lines give *n* − 1 pi
 **What a builder must get right for the pictures.** With these options every setting has its default value (chapter 01 §8.2), whatever the
 settings file says. After every tic, starting with the second, exactly one picture is drawn, also while nobody asked for it: later
 pictures depend on earlier ones and on the draws made for them. The first picture starts with a screen melt, so the 320 draws of the
-melt come after the second tic. During a melt no tic runs. Its steps are drawn, and only the finished new picture is written.
+melt come after the second tic. The result is what counts: a picture that nobody asked for needn't be drawn if all later pictures and draws stay the same. During a melt no tic runs. Its steps are drawn, and only the finished new picture is written.
 
 ## 6. Score
 

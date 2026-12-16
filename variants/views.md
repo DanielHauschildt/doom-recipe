@@ -17,7 +17,7 @@ still heard from the local player's body.
 | 3 | from above | straight down, north is up |
 
 The Backspace key goes to the next view, and from 3 back to 0, while a level is played and no menu, question or chat line is open.
-The option `-view <number>` sets the view at the start; without it the view is 0. The view stays when the level changes. It is a
+The key is in the new setting `key_view`. The option `-view <number>` sets the view at the start; without it the view is 0. The view stays when the level changes. It is a
 setting of the display: it isn't in recordings or saved games.
 
 Backspace is handled together with F12 (chapter 01 §2.2 step 2) and is used up. It also works with the automap open and during

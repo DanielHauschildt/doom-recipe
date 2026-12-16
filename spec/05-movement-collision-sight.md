@@ -562,6 +562,9 @@ The grid values count at once, also for the rest of the current walk, which keep
 The starting place of a player consists of five 16-bit numbers: x, y, angle, type and options (chapter 03). They matter when a player is reborn. **Low** and **high** are the lower and upper
 16 bits of the crossing fraction, as signed numbers.
 
+A body that is made at a changed start belongs to the player whose number is the type − 1. If that player isn't in the game, or the type is 0, no body is made. With any other type outside 1 to 4
+the result is undefined.
+
 | Crossing | Player number | What changes |
 |---|---|---|
 | 145th | 0 | angle = low, type = high, options = kind |

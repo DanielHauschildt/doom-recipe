@@ -213,3 +213,14 @@ Chapters no longer point to this file, reference hashes/frames or `tools/referen
 Rewrote chapter 06 from pseudocode into rules in plain language and removed the monster code from ch02 and
 ch16. An independent comparison with the original found 4 errors and 10 ambiguities, all fixed before the
 first build. Not yet proven by a build.
+
+## 2026-12-16: exact, exact result, free; open points of four builders' reports
+
+- 00 §1.1 (new): three kinds of rules, what counts as a result, four traps when changing the method, and a list of everything that is free.
+- 14 §5: pictures nobody asked for needn't be drawn if nothing later changes; name and layout of the JSON file, samples without a picture, values out of range,
+  playing without an output option.
+- 05 §14.2: whose body is made at a start with a changed type. Checked in the original.
+- 06 §8: a cube without y momentum is undefined. 10: no closing sound after quitting (checked in the original); map titles from MAP33 on refer to 16 §16.6.
+- `variants/paint.md`, `variants/views.md`: points the builder had to decide. Those that affect the game were compared with `tools/reference/paint.c`.
+
+Source: REPORT.md of heldout-pure-spec, -changed, -views and -paint. No rule that decides a recording was changed. Not yet proven by a build; `heldout-fast` is the first with this version.

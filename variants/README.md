@@ -15,6 +15,6 @@ One spec has many variants, and one variant can have many builds, such as Rust a
 A variant can build on one other variant: the line `**Builds on:**` at its top names it, and the agent gets both.
 
 **What goes where.** A variant is written like the spec: behavior only, no code (`.claude/skills/pure-spec`). A language, a tool or a
-platform belongs in `BUILD.md`. A `BUILD.md` adds no behavior.
+platform belongs in `BUILD.md`. The three kinds of rules in `spec/00` §1.1 (exact; exact result, free method; free) apply to variants too. A `BUILD.md` adds no behavior.
 
 Builds up to 2026-12-16 name their variant by its old place, `spec/overrides/`, because the commit they name has it there.

@@ -452,7 +452,7 @@ level ends. They are real rockets without an owner.
    current **state** (3), each division cutting off toward zero.
 5. Play `bospit` for everyone.
 
-If there are no spots, the spitter does nothing. (The original crashes then, and also if the y momentum is 0.)
+If there are no spots, the spitter does nothing. (The original crashes then.) If the y momentum or the duration is 0, the result is undefined.
 
 **Flying cube.** On entering each flight state it lowers its reaction time by 1 and goes on unless it is now
 exactly 0. One of these states plays `boscub` first. A cube that starts at 0 or less flies forever. At 0 it arrives (without a target spot, act as if the spot were at 0, 0, 0):
