@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Report code and source names left in the spec: check-pure.py [file …]. Default: all chapters and overrides.
+"""Report code and source names left in the spec: check-pure.py [file …]. Default: all chapters and variants.
 Rules: .claude/skills/pure-spec/SKILL.md. Exit status 1 if anything is found."""
 import glob, os, re, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-files = sys.argv[1:] or sorted(glob.glob(root + "/spec/[01]*.md") + glob.glob(root + "/spec/overrides/*.md"))
+files = sys.argv[1:] or sorted(glob.glob(root + "/spec/[01]*.md") + glob.glob(root + "/variants/*.md"))
 RULES = [
     ("code block", r"^\s*(```|~~~)(?!text)\S*\s*$"),
     ("source function", r"\b(?:[APGRSTVWMDIFZ]|EV|PIT|PTR|AM|ST|HU|WI|STlib|HUlib|MIDI|OPL)_[A-Za-z]\w+\b(?!\.)"),

@@ -1,10 +1,10 @@
-# 17 — Override: Noir (black and white, only red survives)
+# Variant: Noir (black and white, only red survives)
 
-This chapter changes the look. Where it differs from chapters 01–16, **this chapter wins**;
-everything it does not mention stays as specified there. It always applies (no option). The game
+This variant changes the look. Where it differs from chapters 01–16, **this variant wins**;
+everything it does not mention stays as specified there. It always applies (no option). A § without a chapter means a section of this variant. The game
 state is not affected: the state check gives the same lines as the unchanged game.
 
-## 17.1 Palette
+## 1. Palette
 
 Every palette that is shown (all 14 in `PLAYPAL`, in levels and on every other screen) is converted color by color,
 **before** the brightness correction and the clearing of the lowest two bits (chapter 09).
@@ -20,7 +20,7 @@ Palette numbers, light tables and all drawing stay as they are. The palette writ
 and the colors in `-videoout` are the converted ones. The palettes for damage are tinted red, so
 more of their colors pass the red test: the screen bleeds color when the player is hit.
 
-## 17.2 Deeper shadows
+## 2. Deeper shadows
 
 Wherever the renderer works out a light step (chapter 09) from the light of a sector, that is the sector's light divided by 16, rounded down,
 plus the player's extra light, subtract 2. Do this before the correction for walls that run along an axis, and
@@ -28,7 +28,7 @@ before limiting the number to the range 0 to 15. It applies to walls, see-throug
 ceilings, objects, and the player's weapon pictures. Full-bright pictures, fixed light tables, the sky
 and the shadow effect are unchanged.
 
-## 17.3 Verification
+## 3. Verification
 
-- The state check of every recording gives the same lines as without this chapter.
+- The state check of every recording gives the same lines as without this variant.
 - Red, green, blue (255, 255, 255) stays white, (0, 0, 0) black and (255, 0, 0) pure red. (0, 255, 0) becomes grey 168.

@@ -21,7 +21,7 @@ slowly.
 
 ## Run
 
-1. Write `doom-builds/heldout-<build>/BUILD.md` and commit it. It names the spec commit, extra chapters and the task.
+1. Write `doom-builds/heldout-<build>/BUILD.md` and commit it. It names a variant, the commit of this repo, and the technical details.
 2. `tools/start-build.sh <build> <new user>` puts the agent's folder together (`tools/export-build.sh`), creates the sandbox, checks it
    and starts the agent. The agent's whole instruction is one sentence: carry out `BUILD.md`.
 3. `collect.sh <user> <build>` copies the result to `src/` next to `BUILD.md`. `score.sh` compares it with the reference.

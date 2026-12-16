@@ -1,18 +1,18 @@
-# 17 — Override: Necromancer (the dead rise and fight for you)
+# Variant: Necromancer (the dead rise and fight for you)
 
-This chapter changes the game. Where it differs from chapters 01–16, **this chapter wins**;
-everything it does not mention stays as specified there. It always applies (no option).
+This variant changes the game. Where it differs from chapters 01–16, **this variant wins**;
+everything it does not mention stays as specified there. It always applies (no option). A § without a chapter means a section of this variant.
 
 Dead monsters rise after a while as **thralls**: they hunt other monsters and cannot hurt
 players.
 
-## 17.1 The thrall flag
+## 1. The thrall flag
 
 There is one more flag, *thrall*, with the value `0x10000000`. It is part of an object's flags, so the state check reads it like any other.
 An object with it is a thrall, alive or dead: a thrall keeps the flag when it dies. An arch-vile that raises a corpse resets the
 flags to those of the type (chapter 06), so that monster is hostile again.
 
-## 17.2 Rising
+## 2. Rising
 
 When an object dies (chapter 07), its step count is first set to 0. This applies to every object that dies.
 
@@ -32,7 +32,7 @@ applies as before.
 
 Its turn ends there.
 
-## 17.3 Whom a thrall hunts
+## 3. Whom a thrall hunts
 
 Whenever a thrall looks for a player (chapter 06 §2.1), ahead or all around, it does this instead:
 
@@ -47,7 +47,7 @@ The thrall's next player never changes, and no draws are made.
 When idle (chapter 06 §2), a thrall ignores the sound target of its sector, also as a target to keep, and goes straight to this search.
 Ordinary monsters still look only for players. They turn on a thrall when it hurts them, by the normal rules.
 
-## 17.4 Damage
+## 4. Damage
 
 - **No harm to friends.** If the attacker to blame is a thrall, and the victim is a player's body or a thrall, the damage rule
   of chapter 07 ends right after its check that the victim still has health. Nothing happens to the victim: no push, no pain, no draw. The
@@ -58,22 +58,22 @@ Ordinary monsters still look only for players. They turn on a thrall when it hur
   only if the shooter and the object hit are both thralls or both not thralls. Otherwise the missile goes on as if they were
   of different kinds.
 
-## 17.5 Death and other special cases
+## 5. Death and other special cases
 
 - A dying thrall drops no item, so the draw for creating one doesn't happen either. It doesn't count as a kill, because it lacks
   that flag.
-- A dead thrall does not rise again (§17.2 excludes it).
+- A dead thrall does not rise again (§2 excludes it).
 - Last boss of a level (chapter 06 §7.1): nothing happens if the dying monster is a thrall. When an ordinary one dies, living
   thralls of the same type don't count as bosses that are left. The rule for Commander Keen is unchanged.
 - A lost soul spat by a pain elemental that is a thrall becomes a thrall too, also when the pain elemental spits while dying. It gets
   the flag after it was found to fit, before it receives its target and charges (chapter 06 §6.8, between steps 3 and 4).
 
-## 17.6 Look
+## 6. Look
 
 A thrall, alive or dead, is drawn at full brightness, as if its picture were marked as fully bright
 (chapter 09). The shadow effect and the fixed light tables (invulnerability, light visor) still take precedence.
 
-## 17.7 Verification
+## 7. Verification
 
 - Kill a zombieman: at the earliest 175 tics after its death animation ends it stands up, its kill
   stays counted once, and it walks towards the nearest visible monster.

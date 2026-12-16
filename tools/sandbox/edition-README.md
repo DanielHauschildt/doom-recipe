@@ -1,7 +1,8 @@
 # Everything you may use
 
-- `BUILD.md`: what to build. Start here.
-- `spec/`: the behavior of the game. `data/`: its exact tables.
+- `BUILD.md`: the technical side: what to build with which tools, and what to deliver. Start here.
+- `VARIANT.md`: the new behavior. Where it differs from the spec, the variant wins. Some builds have none.
+- `spec/`: the behavior of the base game. `data/`: its exact tables.
 - `iwads/`: the Freedoom 0.13 IWADs (BSD license, see `iwads/COPYING.txt`).
 - `LICENSE-GPLv2.txt`: the spec is derived from id Software's GPL release.
 

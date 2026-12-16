@@ -1,13 +1,13 @@
-# 17 — Override: Views (the same game seen from behind, at an angle and from above)
+# Variant: Views (the same game seen from behind, at an angle and from above)
 
-This chapter adds three ways to look at the game. Where it differs from chapters 01–16, **this chapter wins**; everything it does
-not mention stays as specified there. It always applies.
+This variant adds three ways to look at the game. Where it differs from chapters 01–16, **this variant wins**; everything it does
+not mention stays as specified there. It always applies. A § without a chapter means a section of this variant.
 
-**The game state is not affected.** The state check gives the same lines in every view. Nothing in this chapter makes a draw of
+**The game state is not affected.** The state check gives the same lines in every view. Nothing in this variant makes a draw of
 the game's random sequence, and nothing it looks up changes a result that other rules read later (chapter 05 §0.2). Sounds are
 still heard from the local player's body.
 
-## 17.1 Choosing a view
+## 1. Choosing a view
 
 | Number | View | Camera |
 |---|---|---|
@@ -26,7 +26,7 @@ playback.
 The automap, intermission, finale and title pages are the same in every view. For the automap, each picture in views 1 to 3 marks
 as *seen* exactly the lines that view 0 would draw at that moment (chapter 09 §5.1). Nothing else of view 0 is drawn.
 
-## 17.2 The screen in views 1 to 3
+## 2. The screen in views 1 to 3
 
 The screen has 640 × 400 pixels. The level fills rows 0 to 335, whatever view size is set. Below it is the status bar. The status
 bar, messages, menus and everything else from chapter 10 are drawn as on the screen of 320 × 200, and each of their pixels becomes
@@ -55,9 +55,9 @@ second.
   here. All pixels of an object have the distance of its center, and the floor it stands on never hides it.
 - **Shadowed objects** darken the pixels behind them in their shape: each is looked up in light table 6.
 - **The player is never lost.** Where something hides the viewed player's body, every second pixel of the body is drawn anyway,
-  like a chess board. In view 2 the same holds for every living object that can be shot and whose center is visible (§17.4).
+  like a chess board. In view 2 the same holds for every living object that can be shot and whose center is visible (§4).
 
-## 17.3 View 1: third person
+## 3. View 1: third person
 
 **Place.** The camera looks in the direction of the player's body, level, neither up nor down. Its wanted place is 112 units
 behind the body's center and 20 units to the right, at 53 units above the body's z.
@@ -74,7 +74,7 @@ by at most 8 units per tic. At the start of a level, after a teleport and when t
 takes its place at once.
 
 **Picture.** Perspective as in chapter 09: the view covers 90° over the 640 columns, and the middle row is 168. Walls, floors,
-ceilings, sky, textures and objects follow chapter 09, with twice the pixels in each direction. Its limits of §15 don't apply.
+ceilings, sky, textures and objects follow chapter 09, with twice the pixels in each direction. The limits of chapter 09 §15 don't apply.
 Brightness is calculated as for a view 320 columns wide: *V* is 320, and half the scale of this picture counts. Distances are
 measured from the camera.
 
@@ -92,7 +92,7 @@ the first living object that can be shot, or at the first line that a shot with 
 everything in the level. If nothing is hit, there is no mark. A dead player has none. There is none either where the shot ends in
 the sky.
 
-## 17.4 What views 2 and 3 have in common
+## 4. What views 2 and 3 have in common
 
 **The center** of the picture, column 320 and row 168, is the viewed player's body at its x and y, at a height that follows the
 player's floor: in each tic by a quarter of the difference, but at least 4 units or the whole rest, and it is never more than 64
@@ -162,7 +162,7 @@ most 40. Turbo changes these numbers as in chapter 01. The other keys work as be
 
 In views 0 and 1 the controls are unchanged. The same holds in views 2 and 3 while the view of another player is shown.
 
-## 17.5 View 2: isometric
+## 5. View 2: isometric
 
 The camera looks to the north-east and down. A point that is *e* units east, *n* units north and *h* units above the center
 appears at
@@ -195,10 +195,10 @@ skies there never is one. A part without a texture isn't drawn and hides nothing
 **Foot lines.** For a side that isn't drawn because it faces away, a line 2 pixels wide in a dark grey marks its foot on the
 floor, if the line has no back side, is closed, or is such a fence.
 
-**Objects** stand upright on the screen at 3/4 pixel per unit. Their place is their x, y and z. The camera's direction for §17.2
+**Objects** stand upright on the screen at 3/4 pixel per unit. Their place is their x, y and z. The camera's direction for §2
 is 45°.
 
-## 17.6 View 3: from above
+## 6. View 3: from above
 
 A point that is *e* units east and *n* units north of the center appears at column 320 + *e* × 3/4 and row 168 − *n* × 3/4. Height
 doesn't move it.
@@ -213,7 +213,7 @@ doesn't move it.
 | floors that differ by 1 to 24 units | 1 pixel, dark grey |
 | others | not drawn |
 
-The first row that fits counts. Lines follow the table of §17.4 in their brightness; a line with a back side has the better one of
+The first row that fits counts. Lines follow the table of §4 in their brightness; a line with a back side has the better one of
 its two sides. The colors are meant at full brightness (light table 0). A door needs a key if its line has one of the
 key specials 26, 27, 28, 32, 33, 34, 99 or 133 to 137 (chapter 08). A secret line (chapter 10 §3.5) looks like one without back side.
 
@@ -221,15 +221,15 @@ key specials 26, 27, 28, 32, 33, 34, 99 or 133 to 137 (chapter 08). A secret lin
 
 **Objects** stand upright on the screen at 3/4 pixel per unit, seen from the south, as in an old role-playing game: the point of
 the picture that chapter 09 puts at the object's z is at its place on the map. Who stands farther south is nearer to the camera.
-The camera's direction for §17.2 is 90°.
+The camera's direction for §2 is 90°.
 
 An object above its floor is moved up on the screen by half of that height × 3/4, and a dark spot marks the floor below it: an
 ellipse as wide as the object and half as high, in which the floor is 10 light tables darker.
 
-## 17.7 Verification
+## 7. Verification
 
 - The state check of every recording gives the same lines with `-view 0`, `1`, `2` and `3`.
-- With `-view 0`, the pictures are the same as without this chapter.
+- With `-view 0`, the pictures are the same as without this variant.
 - Third person: with the back to a wall the camera comes close, the body disappears, and the picture never shows the inside of the
   wall or the black space behind it.
 - Third person, standing free: the feet of the player are near row 320 and to the left of the middle.

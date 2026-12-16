@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Add the spec/overrides rules to an instrumented Chocolate Doom tree (after build.sh).
+"""Add the rules of the variants superhot, necromancer and noir to an instrumented Chocolate Doom tree (after build.sh).
 Usage: overrides.py <chocolate-doom dir>. Choose at run time: DOOM_OVERRIDE=superhot|necromancer|noir."""
 import sys, os
 root = sys.argv[1] + "/src/"

@@ -20,6 +20,7 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `spec/13-conformance.md` | Which original behavior to target, decisions, acceptance tests, **build order** |
 | `spec/14-state-hash.md` | Per-tic state hash and the command-line interface every build must offer |
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
+| `variants/` | New behavior, one file per game variant. See `variants/README.md` for how spec, variant, build and artifact depend on each other |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |
 | `reference-hashes/` | Reference hashes for all 8 Freedoom demos (52,897 tics) |
 | `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
@@ -31,8 +32,8 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
 **No generated code in this repo.** Engines built from the spec live in the separate private repo
-`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` that names a commit of this repo and the
-task, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the spec and
+`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` with the technical
+details, which names a variant and a commit of this repo, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the variant, the spec and
 the IWADs. Build agents never see any generated code.
 
 ## Quick start for an implementing agent

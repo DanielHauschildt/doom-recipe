@@ -1,6 +1,6 @@
 #!/bin/bash
 # Start the build that doom-builds/heldout-<build>/BUILD.md describes, in a new sandbox: start-build.sh <build> <new user>
-# The agent gets BUILD.md, the spec and the IWADs. Its whole instruction is the sentence below.
+# The agent gets BUILD.md, the variant, the spec and the IWADs. Its whole instruction is the sentence below.
 set -euo pipefail
 cd "$(dirname "$0")/.."; V=$1; U=$2; H=/home/$U; X=$(mktemp -d)/in; tools/export-build.sh "$V" "$X"
 sudo -n tools/sandbox/add-sandbox.sh "$U" ~/.claude/.credentials.json "$X"
