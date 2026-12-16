@@ -1,7 +1,7 @@
 #!/bin/bash
 # Score a collected Rust build: score.sh <variant> <label> <reference-hash-dir> <reference-frame-dir>. Hashes, frames, videos.
 set -u
-V=$1; L=$2; D=$(cd "$(dirname "$0")/../.." && pwd); RH=$(realpath "$3"); RF=$(realpath "$4"); B=${DOOM_BUILDS:-$D/../doom-builds}/bin/heldout-$V
+V=$1; L=${2//:/\\:}; D=$(cd "$(dirname "$0")/../.." && pwd); RH=$(realpath "$3"); RF=$(realpath "$4"); B=${DOOM_BUILDS:-$D/../doom-builds}/bin/heldout-$V
 X=$(mktemp -d "${TMPDIR:-/tmp}/score-$V.XXXX"); mkdir -p "$D/results/heldout-$V-hashes" "$D/videos/heldout-$V" "$D/videos/compare-heldout-$V"
 one(){ w=$1; d=$2; n=$w-DEMO$d; x=$X/$n; E="-c:v libx264 -threads 6 -preset slow -crf 26 -g 35 -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k"; R="-f rawvideo -pix_fmt rgb24 -s 320x200 -r 35"
 timeout ${LIMIT:-900} "$B" -iwad "$D/iwads/$w.wad" -playdemo DEMO$d -statehash $x.txt -videoout $x.rgb -audioout $x.wav >$x.log 2>&1 </dev/null; r=$?

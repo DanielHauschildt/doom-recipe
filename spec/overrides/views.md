@@ -79,16 +79,18 @@ Brightness is calculated as for a view 320 columns wide: *V* is 320, and half th
 measured from the camera.
 
 Sky above a wall hides everything behind that wall, as in chapter 09 §5.1 and §5.4. Where a needed texture is missing, the flat
-behind it goes on; what then remains is black.
+behind it goes on; what then remains is black. In views 1 to 3, a texture repeats by its own height.
 
 **Close camera.** If the camera is 24 to 48 units from the body's center, only every second pixel of the body is drawn. Below 24
-units the body isn't drawn. This goes before the rule that the player is never lost.
+units the body isn't drawn. This goes before the rule that the player is never lost. These distances are measured on the map,
+without the height.
 
 **Aiming mark.** Shots fly from the body, not from the camera. A mark of 4 × 4 pixels, in the brightest white, shows what would be
 hit. Its line starts at the body, at the height from which it shoots, along its angle, and is at most 1024 units long. It has the
 slope that aiming would give for this angle (chapter 05 §8), worked out without changing any result of chapter 05 §0.2. It ends at
 the first living object that can be shot, or at the first line that a shot with this slope would hit. The mark is drawn over
-everything in the level. If nothing is hit, there is no mark. A dead player has none.
+everything in the level. If nothing is hit, there is no mark. A dead player has none. There is none either where the shot ends in
+the sky.
 
 ## 17.4 What views 2 and 3 have in common
 
@@ -111,7 +113,8 @@ units, remembered for each sector by itself: a square is **known** for a sector 
 along its edge, lies in that sector and was visible. A wall belongs to the sector in front of it.
 
 Known squares are kept for each player and brought up to date after every tic, in every view. They are empty after the start of a
-level and after loading. With the computer map (chapter 07 §4.3), everything counts as known.
+level and after loading. With the computer map (chapter 07 §4.3), everything counts as known. Where a narrow piece of a sector
+holds none of these 9 points, it is known together with the nearest point of the same sector.
 
 | The point is | It is drawn |
 |---|---|
@@ -128,7 +131,8 @@ first line of the map that has no back side or an opening of 0 or less, and at m
 
 **Zoom.** The keys for the view size, `-` and `=`, go one size down or up between one half, normal and one and a half, and stop at
 the ends. The size applies to everything in the level except the width of lines. The view size of chapter 09 doesn't change. With
-the automap, a menu or the chat open, the keys keep their meaning from chapter 10. The zoom stays when the level changes.
+the automap, a menu or the chat open, the keys keep their meaning from chapter 10. The zoom stays when the level changes. Neither
+zooming nor changing the view makes a sound.
 
 **Moving.** The movement keys mean directions on the screen. W, A, S and D work like the arrow keys, and the keys for strafe left
 and right like left and right. Up is 45° on the map in view 2 and 90° in view 3. Right is 90° less, and two keys together give the
@@ -136,6 +140,7 @@ direction halfway between them on the map. With the automap open, up is 90°.
 
 **Aiming with the mouse.** Moving the mouse or pressing one of its buttons switches to aiming with the mouse. It stays on, also
 while the mouse rests, until the fire key on the keyboard is pressed after at least 2 seconds without mouse movement or button.
+Changing the view doesn't end it.
 
 - The **pointer** is a cross of 9 × 9 pixels in the brightest white. It starts at column 320, row 100, moves with the mouse and
   stays in rows 0 to 335. Mouse movement adds nothing to forward, sideways or turn in these views. The mouse buttons for fire, use
@@ -209,7 +214,8 @@ doesn't move it.
 | others | not drawn |
 
 The first row that fits counts. Lines follow the table of §17.4 in their brightness; a line with a back side has the better one of
-its two sides. A secret line (chapter 10 §3.5) looks like one without back side.
+its two sides. The colors are meant at full brightness (light table 0). A door needs a key if its line has one of the
+key specials 26, 27, 28, 32, 33, 34, 99 or 133 to 137 (chapter 08). A secret line (chapter 10 §3.5) looks like one without back side.
 
 **Order of drawing:** floors, dark spots, lines, aiming line, then the objects from north to south.
 
