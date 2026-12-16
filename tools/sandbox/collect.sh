@@ -1,18 +1,20 @@
 #!/bin/bash
-# Archive a finished sandbox build: collect.sh <user> <variant>. Copies only committed source, the transcript and the binary.
+# Archive a finished sandbox build: collect.sh <user> <variant>. Copies only committed source (to src/, next to BUILD.md), the transcript and the binary.
 set -eu
 U=$1; V=$2; D=$(cd "$(dirname "$0")/../.." && pwd); B=${DOOM_BUILDS:-$D/../doom-builds}; A=$B/heldout-$V; T=$B/transcripts; W=/home/$U/work
-[ ! -e "$A" ] || { echo "$A exists already" >&2; exit 1; }
-mkdir -p "$A" "$T" "$B/bin"
+[ -f "$A/BUILD.md" ] || { echo "no $A/BUILD.md" >&2; exit 1; }
+[ ! -e "$A/src" ] || { echo "$A/src exists already" >&2; exit 1; }
+mkdir -p "$A/src" "$T" "$B/bin"
 sudo -n cat "$W/$V-exit.txt" "$W/$V-start.txt"
 echo "uncommitted files:"; sudo -n git -c safe.directory='*' -C "$W/$V" status --short | head
-sudo -n git -c safe.directory='*' -C "$W/$V" archive HEAD | tar -C "$A" -xf -
+sudo -n git -c safe.directory='*' -C "$W/$V" archive HEAD | tar -C "$A/src" -xf -
 sudo -n cat "$W/$V-session.jsonl" > "$T/heldout-$V.jsonl"
 sudo -n tar -C "/home/$U/.claude/projects" -czf - . > "$T/heldout-$V-projects.tgz"
 if sudo -n test -f "$W/$V/target/release/doom-rs"; then
   sudo -n cat "$W/$V/target/release/doom-rs" > "$B/bin/heldout-$V"
-else   # other languages: the project folder has an executable doom-<variant>; build there (make), then run it from the copy
-  printf '#!/bin/bash\nexec "%s/doom-%s" "$@"\n' "$(realpath "$A")" "$V" > "$B/bin/heldout-$V"
+else   # other languages: the project folder has one executable doom-<language>; build there (make), then run it from the copy
+  E=$(find "$(realpath "$A/src")" -maxdepth 1 -type f -name 'doom-*' -perm -u+x | head -1); [ -n "$E" ] || { echo "no executable doom-* in $A/src" >&2; exit 1; }
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$E" > "$B/bin/heldout-$V"
 fi
 chmod 755 "$B/bin/heldout-$V"
 python3 -I - "$T/heldout-$V.jsonl" <<'PY'

@@ -1,0 +1,22 @@
+#!/bin/bash
+# Put together everything a build agent gets: export-build.sh <build> <new folder>
+# Reads doom-builds/heldout-<build>/BUILD.md and the spec commit it names. Both come from commits, and nothing else of doom-builds is read.
+set -euo pipefail
+cd "$(dirname "$0")/.."; B=${DOOM_BUILDS:-../doom-builds}; O=$2; F=heldout-$1/BUILD.md
+[ ! -e "$O" ] || { echo "$O exists already" >&2; exit 1; }
+git -C "$B" diff --quiet HEAD -- "$F" || { echo "commit $F first" >&2; exit 1; }
+(cd iwads && printf '%s  %s\n' 7323bcc168c5a45ff10749b339960e98314740a734c30d4b9f3337001f9e703d freedoom1.wad a8772e088847032510d97ba2312406a6998f21cbab44d4ff10696faa9c0ecd4b freedoom2.wad | sha256sum -c --quiet)
+mkdir -p "$O/spec" "$O/iwads"; git -C "$B" show "HEAD:$F" > "$O/BUILD.md"; git show HEAD:tools/sandbox/edition-README.md > "$O/README.md"
+row(){ sed -nE "s/^\| $1 \| [^\`]*\`([^\`]+)\` \|\$/\1/p" "$O/BUILD.md"; }
+C=$(row Spec); git rev-parse -q --verify "$C^{commit}" >/dev/null || { echo "BUILD.md names no commit of doom-spec" >&2; exit 1; }
+ONLY=$(row Only)
+git show "$C:LICENSE-GPLv2.txt" > "$O/LICENSE-GPLv2.txt"; cp iwads/*.wad iwads/COPYING.txt "$O/iwads/"
+if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
+  git archive "$C" data | tar -xf - -C "$O"
+  for f in $(git ls-tree --name-only "$C" spec/ | grep -E '^spec/[01][0-9]-.*\.md$'); do git show "$C:$f" > "$O/$f"; done
+  for n in 17 18 19; do f=$(row "Chapter $n"); [ -n "$f" ] || continue   # extra rules, read as that chapter
+    grep -q "^# $n " <(git show "$C:$f") || { echo "$f isn't written as chapter $n" >&2; exit 1; }
+    git show "$C:$f" > "$O/spec/$n-$(basename "$f")"; done
+  X=$(row Changes); [ -z "$X" ] || python3 "$X" spec "$O" >&2
+fi
+echo "$1: spec $(git rev-parse --short "$C"), content $(cd "$O" && find spec data -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
