@@ -50,7 +50,7 @@ patch("doom/p_tick.c",
     {
         if (t->function.acv == (actionf_v)(-1))
         {
-            n = t->next; t->next->prev = t->prev; t->prev->next = t->next; Z_Free(t);
+            n = t->next; t->next->prev = t->prev; t->prev->next = t->next;
         }
         else
         {

@@ -9,7 +9,7 @@ mkdir -p "$WORK"
 cd "$WORK"
 [ -d chocolate-doom ] || git clone -q https://github.com/chocolate-doom/chocolate-doom.git
 cd chocolate-doom
-git checkout -q -- src/doom/g_game.c src/doom/d_main.c src/doom/CMakeLists.txt src/i_video.c src/z_zone.c
+git checkout -q -- src/doom/g_game.c src/doom/d_main.c src/doom/CMakeLists.txt src/i_video.c src/z_zone.c src/doom/p_tick.c
 cp "$HERE/statehash.c" src/doom/statehash.c
 
 python3 - <<'EOF'
@@ -43,6 +43,13 @@ open(p, "w").write(s)
 p = "src/z_zone.c"; s = open(p).read()
 i = s.index("Z_Malloc"); i = s.index("\n    return result;", i)
 s = s[:i] + "\n    if (tag == PU_LEVSPEC) memset(result, 0, base->size - sizeof(memblock_t));" + s[i:]
+open(p, "w").write(s)
+
+# spec/04 section 1.3: a reference to a removed object stays none. Memory of removed thinkers isn't used again during a level,
+# otherwise an old pointer can point at a new object.
+p = "src/doom/p_tick.c"; s = open(p).read()
+assert s.count("\t    Z_Free(currentthinker);\n") == 1
+s = s.replace("\t    Z_Free(currentthinker);\n", "")
 open(p, "w").write(s)
 EOF
 
