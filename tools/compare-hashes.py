@@ -7,7 +7,7 @@ Exit code 0 = fully synced, 1 = desync or length mismatch.
 import json, sys
 
 CHAPTERS = {"R": "02 + RNG call sites", "P": "04/07 players", "M": "04/05/06/07 mobjs",
-            "S": "08 sectors", "L": "08 lines/sides", "T": "08 special thinkers"}
+            "S": "08 sectors", "L": "08 lines/sides", "T": "08 special thinkers", "K": "variant Paint"}
 
 
 def parse(line):
@@ -30,7 +30,7 @@ def main():
             sync += 1
             continue
         ra, rb = parse(a), parse(b)
-        sections = [k for k in "RPMSLT" if ra.get(k) != rb.get(k)]
+        sections = [k for k in "RPMSLTK" if ra.get(k) != rb.get(k)]
         first = {"line": sync, "gametic": ra["gametic"], "map": ra["map"],
                  "leveltime": ra["leveltime"], "sections": sections,
                  "look_at": [CHAPTERS[s] for s in sections], "ref": a, "cand": b}
