@@ -31,7 +31,9 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
 **No generated code in this repo.** Engines built from the spec live in the separate private repo
-`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Build agents never see that repo.
+`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` that names a commit of this repo and the
+task, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the spec and
+the IWADs. Build agents never see any generated code.
 
 ## Quick start for an implementing agent
 

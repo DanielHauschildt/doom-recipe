@@ -21,11 +21,14 @@ slowly.
 
 ## Run
 
-1. Export: copy `spec/` (without `CHANGELOG.md`), `data/`, `LICENSE-GPLv2.txt`, the Freedoom
-   IWADs and a held-out README to `/home/doombuild/work/` (owned by `doombuild`).
-2. As `doombuild`: `~/run-claude.sh -p "<task>"` with the build task for one language.
-3. As the scorer: copy the finished build out and run it against `reference-hashes/` and
-   `reference-frames/` with `tools/compare-hashes.py` / `tools/compare-frames.py`.
+1. Write `doom-builds/heldout-<build>/BUILD.md` and commit it. It names the spec commit, extra chapters and the task.
+2. `tools/start-build.sh <build> <new user>` puts the agent's folder together (`tools/export-build.sh`), creates the sandbox, checks it
+   and starts the agent. The agent's whole instruction is one sentence: carry out `BUILD.md`.
+3. `collect.sh <user> <build>` copies the result to `src/` next to `BUILD.md`. `score.sh` compares it with the reference.
+
+The builds up to 2026-12-16 got their task text directly instead of as `BUILD.md`. The texts were kept, with only the folder
+names and the pointer to the first file changed. The spec files that `export-build.sh` puts together for them were compared with
+those in the sandboxes: identical for all 15 that are still there. The sandbox of the first Rust build was wiped, so its version is the tag `heldout-v1`.
 
 ## Parallel builds
 
