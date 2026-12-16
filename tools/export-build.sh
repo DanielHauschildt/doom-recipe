@@ -17,7 +17,9 @@ if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
   for f in $(git ls-tree --name-only "$C" spec/ | grep -E '^spec/[01][0-9]-.*\.md$'); do git show "$C:$f" > "$O/$f"; done
   P=$(row Variant)
   case "$P" in
-    variants/*) git show "$C:$P" > "$O/VARIANT.md";;
+    variants/*) git show "$C:$P" > "$O/VARIANT.md"
+      N=$(sed -nE 's/^\*\*Builds on:\*\* `(variants\/[^`]+)`$/\1/p' "$O/VARIANT.md")   # a variant can build on one other
+      [ -z "$N" ] || git show "$C:$N" > "$O/VARIANT-$(basename "$N")";;
     spec/overrides/*) git show "$C:$P" > "$O/spec/17-$(basename "$P")";;   # up to 2026-12-16 a variant was chapter 17
     "") grep -q '^| Variant | none' "$O/BUILD.md" || { echo "BUILD.md names no variant" >&2; exit 1; };;
     *) echo "unknown variant $P" >&2; exit 1;;

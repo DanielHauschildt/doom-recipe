@@ -12,6 +12,8 @@ The source code is never edited by hand and never taken from another build. Chan
 
 One spec has many variants, and one variant can have many builds, such as Rust and a browser version.
 
+A variant can build on one other variant: the line `**Builds on:**` at its top names it, and the agent gets both.
+
 **What goes where.** A variant is written like the spec: behavior only, no code (`.claude/skills/pure-spec`). A language, a tool or a
 platform belongs in `BUILD.md`. A `BUILD.md` adds no behavior.
 

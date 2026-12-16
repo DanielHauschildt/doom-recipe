@@ -18,16 +18,19 @@ A level is won in one of two ways:
 1. **You reach the end:** an exit, or anything else that completes the level in chapters 06 and 08.
 2. **All monsters have surrendered.** This is checked after everything else in a tic (chapter 04 §1.1), if the level started with
    at least one monster. If no monster is left that hasn't surrendered, and the level has no Icon of Sin, a countdown starts at
-   1050 tics. The text `ALL CLEAR` is shown, and below it `HOLD USE TO LEAVE`. In each later tic the countdown goes down by 1, but
-   not while the level stands still. At 0, or when a living player has held use for 35 tics in a row during the countdown, the
+   1050 tics. The text `ALL CLEAR` is shown, and below it `HOLD USE TO LEAVE`. In each later tic the countdown goes down by 1, and for
+   each player the number of tics in a row with use pressed is counted, starting at 0. Both stand still while the level does. At 0, or when one of these numbers is 35, the
    level is completed as by a normal exit, unless it has already been completed in this tic. If a new monster appears, the
    countdown stops, and it starts again at 1050 once that one has surrendered too. Until the end, every exit works as usual, also
    the secret one.
 
 **Giving up.** A player who is stuck can start the level again. In a game that isn't a network game, a counter goes up by 1 in
 each of the player's turns in which use and the button for diving (§5) are both pressed and the command isn't a special one.
-Otherwise it becomes 0. At 70, reloading the level becomes the pending change (chapter 01 §5.1), and the player gets the starting
-values.
+Otherwise it becomes 0. This happens right before the list of §5. At 70 the player's life becomes "waiting to be reborn", so the
+level starts again in the next tic, with the starting values (chapter 01 §5.1). The rest of the tic goes on as usual.
+
+**At the start of every level** nobody dives, and the protection counter (§6), the counter for giving up and the numbers for held
+use are 0.
 
 ## 2. Paint on the floor
 
@@ -85,7 +88,8 @@ weapons.
 | BFG, the **storm** | none, see §3.3 | radius 48 under the shot in each of its turns, radius 192 where it explodes, and radius 96 under each object hit by a ray |
 
 - **Bullets drip.** A bullet or pellet from the pistol, shotguns and chaingun also makes splats of radius 16 on its way, at 64,
-  128, 192 and 256 units from the player, as far as it gets. They come before the splat where it hits. A bullet that hits nothing
+  128, 192 and 256 units from the middle of the player's body along the angle of the shot. Each is made only if its distance is
+  at most the fraction of the hit point (chapter 05 §9) times the range. They come before the splat where it hits. A bullet that hits nothing
   makes only these.
 - **Where it hits** is the hit point of chapter 05 §9, also if there is no puff because of the sky.
 - In front of the player means along the body's angle, at the moment of the blow, before the body turns. If a line without back
@@ -94,7 +98,8 @@ weapons.
   makes none.
 - The second attack of the chaingun and of the chainsaw needs paint too. With less than the weapon needs it does nothing: no draw,
   no sound, no splat. The chainsaw uses its paint at the start of chapter 07 §3.5.
-- A barrel explodes with a splat of radius 128, yours if a player is to blame, else theirs.
+- A barrel explodes with a splat of radius 128, yours if the attacker of its blast belongs to a
+  player, else theirs.
 
 ### 3.2 An empty tank
 
@@ -131,10 +136,11 @@ With less than 100 on the meter, the BFG counts as not owned wherever a weapon i
 Firing it sets the meter and the points to 0, at the moment when the paint would be used. Right after its shot is launched, the
 next weapon becomes the first one of the table of chapter 07 §2.5 that the player owns, without the BFG and without looking at
 ammo. This replaces any other choice. The check of chapter 07 §2.6 then doesn't look at the ammo. If a player carries the BFG in
-its ready state with less than 100 on the meter and no next weapon, the same choice is made there.
+its ready state with less than 100 on the meter and no next weapon, the same choice is made
+right before step 3 of chapter 07 §2.3.
 
 A BFG pickup gives no paint. It is refused if the meter is 100. Otherwise the meter becomes 100 and the pickup is removed, also in
-network games. In the shareware game nobody owns the BFG, and the meter stays 0.
+network games. In the shareware game nobody owns the BFG, and the meter and its points stay 0.
 
 ## 4. Monsters
 
@@ -159,17 +165,20 @@ nightmare, and of the squeeze check (chapter 05 §12) only steps 1 and 2 apply t
 This holds whatever took the last health, also a crusher, an arriving teleport or another monster. The Icon of Sin, its cubes and
 barrels stay as in the original.
 
+A monster can surrender in the middle of its own attack, because a player who is covered (§6) pushes out what stands at the
+start. It then stays in the pain state. The attack goes on, except for the rest of an arch-vile's blast after its 20 damage.
+
 ### 4.2 They paint back
 
 | Attack | Splat, theirs |
 |---|---|
 | bullet or pellet | radius 24 where it hits |
-| claw or bite that hits, charge of a lost soul that hits | radius 32 under the victim |
+| claw or bite that hits, charge of a lost soul that hits anything | radius 32 under the victim, or under what the charge hit |
 | shot of an imp or cacodemon | radius 32 where it explodes |
 | shot of a baron or hell knight, missile of a revenant | radius 40 where it explodes |
 | shot of an arachnotron | radius 24 where it explodes |
 | shot of a mancubus | radius 56 where it explodes |
-| rocket of a cyberdemon | radius 128 where it explodes |
+| rocket of a cyberdemon | radius 128 where it explodes. A rocket without an owner makes none |
 | blast of an arch-vile | radius 96 under the victim |
 
 ### 4.3 On your paint
