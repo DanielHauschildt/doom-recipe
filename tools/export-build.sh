@@ -17,6 +17,6 @@ if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
   for n in 17 18 19; do f=$(row "Chapter $n"); [ -n "$f" ] || continue   # extra rules, read as that chapter
     grep -q "^# $n " <(git show "$C:$f") || { echo "$f isn't written as chapter $n" >&2; exit 1; }
     git show "$C:$f" > "$O/spec/$n-$(basename "$f")"; done
-  X=$(row Changes); [ -z "$X" ] || python3 "$X" spec "$O" >&2
+  X=$(row Changes); [ -z "$X" ] || python3 <(git show "$C:$X") spec "$O" >&2
 fi
 echo "$1: spec $(git rev-parse --short "$C"), content $(cd "$O" && find spec data -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
