@@ -3,7 +3,7 @@
 This variant adds three ways to look at the game. Where it differs from chapters 01–16, **this variant wins**; everything it does
 not mention stays as specified there. It always applies. A § without a chapter means a section of this variant.
 
-**The game state is not affected.** The state check gives the same lines in every view. Nothing in this variant makes a draw of
+**The game state is not affected.** Nothing in this variant makes a draw of
 the game's random sequence, and nothing it looks up changes a result that other rules read later (chapter 05 §0.2). Sounds are
 still heard from the local player's body.
 
@@ -30,8 +30,7 @@ as *seen* exactly the lines that view 0 would draw at that moment (chapter 09 §
 
 The screen has 640 × 400 pixels. The level fills rows 0 to 335, whatever view size is set. Below it is the status bar. The status
 bar, messages, menus and everything else from chapter 10 are drawn as on the screen of 320 × 200, and each of their pixels becomes
-2 × 2 pixels. A melt works on the enlarged pictures, with everything doubled. The pictures for checks (chapter 14 §5) have 640 ×
-400 pixels too.
+2 × 2 pixels. A melt works on the enlarged pictures, with everything doubled.
 
 Pixels still hold color numbers, and brightness still comes from the light tables. The colors for damage, pickups and powers apply
 to the whole screen as before. Each picture is drawn completely new, starting from black, so nothing of earlier pictures shows
@@ -39,7 +38,7 @@ through. The status bar is drawn completely in every picture, also if the view s
 is no view border, and the pause sign stands where it does at view size 10. After a return to view 0, the first picture starts
 from black with a complete status bar and border.
 
-There is no reference picture for views 1 to 3. They must look as described here. Rounding is free, as long as straight edges look
+Views 1 to 3 must look as described here. Rounding is free, as long as straight edges look
 straight, textures don't swim, and neighboring surfaces have no gaps between them. Each view must reach at least 35 pictures per
 second.
 
@@ -225,19 +224,3 @@ The camera's direction for §2 is 90°.
 
 An object above its floor is moved up on the screen by half of that height × 3/4, and a dark spot marks the floor below it: an
 ellipse as wide as the object and half as high, in which the floor is 10 light tables darker.
-
-## 7. Verification
-
-- The state check of every recording gives the same lines with `-view 0`, `1`, `2` and `3`.
-- With `-view 0`, the pictures are the same as without this variant.
-- Third person: with the back to a wall the camera comes close, the body disappears, and the picture never shows the inside of the
-  wall or the black space behind it.
-- Third person, standing free: the feet of the player are near row 320 and to the left of the middle.
-- Isometric: a player in the middle of a large room sees the walls in the north and east with their textures, and no wall in the
-  south and west. A player who walks north moves to the upper left, and one who walks east to the upper right.
-- Isometric: the wall of an unknown room to the south never covers the room the player is in. A door rises visibly while it opens.
-- With the mouse at rest on a monster, walk sideways: the player keeps looking at it, without trembling.
-- From above: an imp in the next room behind a closed door isn't drawn. When the door opens, it appears together with the floor it
-  stands on.
-- In every view the body shows its back when the player looks away from the camera, and its face when it looks toward it.
-- In views 2 and 3, record a game with the mouse and play it back: the same state lines.

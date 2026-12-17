@@ -2,7 +2,7 @@
 
 This variant makes the copied rules of chapter 00 §1.1 that cost the most speed free. Where it differs from chapters 01–16, **this
 variant wins**; everything it does not mention stays as specified there. It always applies (no option). A § without a chapter means a
-section of this variant. The game is not affected: the state check gives the same lines as the unchanged game, for every recording.
+section of this variant. The game is not affected.
 
 ## 1. Every picture is complete
 
@@ -32,10 +32,3 @@ free, with these limits:
 The face (10 §1.4), the melt (09 §14.2), the intermission (10 §5) and sounds (11 §3) each have their own display sequence. All four read
 the same table as before (02 §9), start at position 0, and are set to 0 at the same moments as the display sequence. Each takes its draws
 in the order its own chapter gives. The face therefore depends only on the game.
-
-## 4. Checks
-
-- The state check of every recording gives the same lines as without this variant.
-- Pictures look like those of the unchanged game. A person playing both can't tell them apart, except for the blur of shadows, the
-  face's glances, and messages over the view border.
-- Each picture can be drawn from the game state at its tic alone.

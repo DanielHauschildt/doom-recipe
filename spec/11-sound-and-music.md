@@ -349,16 +349,3 @@ Key scaling bits are kept. Values of *M* for 0 to 127, row by row:
 | **112** | 120 | 121 | 121 | 122 | 122 | 123 | 123 | 123 | 124 | 124 | 125 | 125 | 126 | 126 | 127 | 127 |
 
 Of the other controllers only "all notes off" has an effect. Pan has none, as the chip is mono. A pause silences the melodic voices, while percussion fades out.
-
-## 9. Verification
-
-- With sound setting 8, outside map 8: a source 1184 units east of the listener is audible with volume 1 and makes a display draw. At 1185 units it isn't and makes
-  none.
-- At 600 units the volume is 38. Looking exactly at the source gives direction 129. With the source exactly to the left it is 33 or more,
-  with the source exactly to the right up to 224.
-- On E1M8 a sound 3000 units away has volume 15. On E1M7 it can't be heard.
-- Two quick pistol shots: the second stops the first. A pickup sound during a shot doesn't stop it.
-- With all channels busy with sounds of equal priority, a new one of the same priority replaces that on channel 0. One with a higher number isn't
-  played, but still makes its display draw.
-- Run the same recording with and without sound: status bar face and intermission are the same.
-- Load every map and compare the music with §5.2.

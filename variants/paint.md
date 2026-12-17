@@ -256,7 +256,7 @@ push or a draw.
 
 ## 7. Look
 
-People judge the look by eye, as there are no reference pictures. The colors, sizes, numbers and times named here are exact. Patterns are free: the waves of edges,
+The colors, sizes, numbers and times named here are exact. Patterns are free: the waves of edges,
 spots, blotches, drops, the flag and the splashes on the screen.
 
 Paint never hides what is there: the texture below stays visible. The numbers of colors here are those of `PLAYPAL`. Orange is 208
@@ -294,32 +294,7 @@ share in percent, which counts up like the others, after the secrets. This row i
 
 **Sound.** All sounds stay as they are, except that `slop` and the death sounds of monsters are never played.
 
-## 8. Recordings, saved games and the state check
+## 8. Recordings and saved games
 
 Recordings keep their format, because diving is part of a command. Saved games also hold all squares and all numbers of this
 variant. Wall splats aren't saved.
-
-The state check gets one more section, **K**, written between T and ALL as ` K=` and eight digits. ALL then also contains the
-checksum of K, after that of T. K contains:
-
-1. the number of squares inside the level, the number that is yours, the number that is theirs
-2. the countdown of §1, or −1 if it isn't running, also at the start of a level
-3. for each of the four player numbers that is in the game: storm meter, points toward the next 1, whether the player dives,
-   protection counter, times covered, the counter for giving up, the number of tics in a row that use was held during the
-   countdown
-4. every square, row by row from south to north and from west to east: 0 bare, 1 yours, 2 theirs. Columns run from ⌊lowest x ÷ 16⌋
-   to ⌊highest x ÷ 16⌋ of the end points of all lines, and rows likewise with y
-
-## 9. Verification
-
-- The share is 0 at the start of a level. After a shot at the floor or a wall nearby, it isn't less than before.
-- A splat next to a thin wall doesn't reach the floor behind it. When a door is open, it does reach through.
-- An imp hit by paint until its health is 0 stands still with a flag, can be walked through, and stays counted once. A cacodemon
-  sinks to the floor.
-- On a map with a single monster: after it surrenders, the level ends 1050 tics later, or as soon as the player has held use for a
-  second.
-- With an empty tank, diving fills it in 97 or 98 tics, depending on the level clock.
-- A player who dives and runs west over a line that ends the level ends it, every time.
-- A diving player with an imp 300 units away and in plain sight isn't shot at. At 100 units it can be.
-- At health 0 the player stands at the start with 100 health, and the paint is still there.
-- Recordings made with this variant give the same state lines in all four views.

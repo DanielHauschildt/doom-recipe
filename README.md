@@ -6,10 +6,13 @@ description alone. It describes behavior only and contains no code. It was writt
 the original GPLv2 source, so it isn't a clean-room work and stays under GPLv2. The result loads a user-supplied IWAD: the free
 [Freedoom](https://freedoom.github.io) IWADs, or an original `DOOM.WAD`/`DOOM2.WAD`.
 
-"Exact" is measurable: every implementation writes a hash of the full game state after
-every tic (`spec/14`). Those hashes are compared with hashes from a reference port that
-is known to be exact. That reference is Chocolate Doom plus the same hash code, built by
-`tools/reference/`.
+**The recipe stands alone:** `spec/`, `data/` and `variants/` hold behavior only, with no tests or validations. Builds are
+generated from the recipe alone.
+
+Checks live apart, in `checks/`, and build agents never get them. They were used to write the recipe and are used to score
+builds: a build that is to be scored also gets the test interface `checks/state-check.md` (named in its `BUILD.md`) and writes a hash of
+the full game state after every tic. Those hashes are compared with hashes from a reference port, Chocolate Doom plus the same hash
+code, built by `tools/reference/`. A reference is optional for the method: builds can also be checked against each other.
 
 ## Contents
 
@@ -17,10 +20,10 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 |---|---|
 | `spec/00-conventions.md` | **Start here.** Notation, integer semantics, chapter map |
 | `spec/01`–`12` | The engine, subsystem by subsystem: loop, math, WAD, objects, collision, monsters, weapons, sectors, renderer, UI, sound, demos/saves |
-| `spec/13-conformance.md` | Which original behavior to target, decisions, acceptance tests, **build order** |
-| `spec/14-state-hash.md` | Per-tic state hash and the command-line interface every build must offer |
+| `spec/13-conformance.md` | Which original behavior to target, decisions, order of reading. There is no chapter 14 |
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
 | `variants/` | New behavior, one file per game variant. See `variants/README.md` for how spec, variant, build and artifact depend on each other |
+| `checks/` | **Not part of the recipe.** Checks moved out of the chapters and variants, the test interface `state-check.md`, and how builds are scored |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |
 | `reference-hashes/` | Reference hashes for all 8 Freedoom demos (38,897 tics) |
 | `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
@@ -36,11 +39,11 @@ is known to be exact. That reference is Chocolate Doom plus the same hash code, 
 details, which names a variant and a commit of this repo, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the variant, the spec and
 the IWADs. Build agents never see any generated code.
 
-## Quick start for an implementing agent
+## Quick start
 
-1. Read `spec/00` and `spec/13`. Then follow the build order in `spec/13.3`.
-2. `tools/fetch-freedoom.sh` downloads the test IWADs.
-3. After the game logic is in place, score the build:
+1. An implementing agent reads `spec/00` and `spec/13`, then follows the order of reading in `spec/13.3`.
+2. `tools/fetch-freedoom.sh` downloads the Freedoom IWADs.
+3. Scoring happens outside the build, with the test interface of `checks/state-check.md`:
    ```
    your-engine -iwad iwads/freedoom2.wad -playdemo DEMO1 -nodraw -statehash out.txt
    tools/compare-hashes.py reference-hashes/freedoom2-DEMO1.txt out.txt
@@ -51,7 +54,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
 
 ## Status
 
-- Spec: 17 chapters, about 7,800 lines, behavior only. `spec/00` §1.1 says what must be exact and what is free. Data tables were extracted and checked.
+- Spec: 16 chapters (00–13, 15, 16), behavior only, without checks (since 2026-12-17; `checks/`). `spec/00` §1.1 says what must be exact and what is free. Data tables were extracted and checked.
 - Many claims that the agents wrote from memory have been checked against Chocolate
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).

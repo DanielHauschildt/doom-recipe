@@ -56,7 +56,7 @@ starts already moves in the same tic.
 
 ### 0.4 Stored values
 
-Chapter 14 checks the values of every mover, from its creation on. A value that this chapter doesn't mention for a mover is **0**, and
+A value that this chapter doesn't mention for a mover is **0** from its creation on, and
 a value changes only when a rule says so. "Crushing" is 0 for no and 1 for yes; stairs have 10 (§6.3). These are easy to miss:
 
 | Mover | Value | At creation | Later |
@@ -679,13 +679,3 @@ After the map and its objects have been created (chapter 03):
 6. With a radiation suit, specials 4 and 16 make a draw in every tic, not only in those with damage.
 7. Special 17 of a **line** also removes a damage or secret special from the sector.
 8. The donut's ring rises first in the order of creation, then the hole sinks.
-
-## 14. Verification
-
-- The number of draws in step 2 of §12 equals the number of sectors with special 1, 2, 3 or 4.
-- A strobe in step changes for the first time in the first tic, then after 15 or 35 tics, then after 5. A fire flicker makes one draw every 4 tics.
-- A door that opens by 64 units at speed 2 moves for 32 tics, arrives in the 33rd, and starts to close 150 tics later.
-- A lift of type 1 waits 105 tics at the bottom. A blocked crusher of type 3 goes on at raw 8192 per tic, and a slow stair at raw 16384.
-- Stairs: give two sectors the same tag. If the last step of the first staircase has a higher number than the second tagged sector, only the first staircase is built.
-- Put an object under a door just before it closes completely: the door ends and stays slightly open.
-- Use a repeatable switch twice within 35 tics: its texture returns only once, at the time set by the first use.

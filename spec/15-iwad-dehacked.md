@@ -146,14 +146,8 @@ Both `freedoom1.wad` and `freedoom2.wad`:
 | Change | Effect |
 |---|---|
 | state 47: duration 4 instead of 5; state 48: duration 3 instead of 4 | the flash of the super shotgun is shorter. This changes the game state |
-| states 185, 419, 685, 687, 689: picture 32773 | picture F at full brightness while the zombieman, chaingunner and cyberdemon fire. The state check (chapter 14) shows the changed picture |
+| states 185, 419, 685, 687, 689: picture 32773 | picture F at full brightness while the zombieman, chaingunner and cyberdemon fire. This changes the game state |
 | texts | messages, level names, finale and others |
 | par times | none, see §2 |
 
 Only `freedoom1.wad` changes cheats: `No Clipping 1` becomes idclip. The value for `No Clipping 2`, idspispopd, is cut to idspis, but that cheat isn't used in Doom.
-
-## 7. Verification
-
-- With either Freedoom file, states 47 and 48 last 4 and 3 tics, and state 185 shows picture F at full brightness. With `-nodeh` they are as in `states.json`.
-- Picking up a green armor shows the text of the sample in §2.
-- In `freedoom1.wad`, typing idclip turns walking through walls on.

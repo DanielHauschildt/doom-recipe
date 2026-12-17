@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two raw RGB24 320x200 frame streams (spec/14 -videoout), frame by frame.
+"""Compare two raw RGB24 320x200 frame streams (checks/state-check.md -videoout), frame by frame.
 
 Usage: compare-frames.py <reference.rgb> <candidate.rgb> [--diff out.rgb]
 Prints frames compared, identical frames, first differing frame, and the mean share of

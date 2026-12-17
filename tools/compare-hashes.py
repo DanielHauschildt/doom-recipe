@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare two state-hash files (spec/14). Prints sync tics and the first desync.
+"""Compare two state-hash files (checks/state-check.md). Prints sync tics and the first desync.
 
 Usage: compare-hashes.py <reference.txt> <candidate.txt> [--json]
 Exit code 0 = fully synced, 1 = desync or length mismatch.

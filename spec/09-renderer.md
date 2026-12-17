@@ -731,34 +731,3 @@ These all follow from the rules above and must be kept. They need no rule of the
 | walls running east–west darker, north–south brighter | §4 |
 | normal sky while everything else is gray | §4 |
 | the weapon lower at full size | §11 |
-
-## 17. Checks
-
-**Values that can be calculated**
-
-| Value | Result |
-|---|---|
-| *f* (§3.1) for *W* = 320, 288, 160 | raw 10477766, 9429989, 5238883 |
-| *A*(0), *A*(*c*) | `0x20080000` and 0, at every width |
-| *A*(319) for *W* = 320 | `0xE0200000` |
-| *X*(2048) | *c* |
-| light table of a floor with *q* = 10 at *j* = 0, 4, 9, 19, 39, 127 | 0, 4, 12, 16, 18, 20 |
-| light table of a floor with *q* = 8, *j* = 9 | 20 |
-| light table of a wall with *q* = 10, *V* = 320, at *j* = 0 and 47 | 20 and 0 |
-| counter of closed areas (§15) after one solid wall across the whole view | 2 |
-| the same after a solid wall that touches neither edge of the view | 3 |
-
-**Things to look at**
-
-- Each view size from 3 to 11 in high and low detail: place of the view, border, sky and weapon. In low detail all pixels come in
-  pairs, except in shadows.
-- Open the menu over a small view and close it: no remains on the border.
-- A spectre and a half-invisible player: the blur flickers also when nothing moves and the game goes on.
-- Invulnerability: everything gray, with a normal sky. Visor: everything bright, also far away.
-- Firing in a dark room makes walls, floors and objects brighter for a moment.
-- Multiplayer: the four players are green, gray, brown and red.
-- An object behind bars is covered by them; one in front of them covers them.
-- In Doom II, walk from MAP11 to MAP12: the sky stays the same (chapter 01).
-- Each change between title, level, intermission and finale melts, and so does every new level.
-- Two runs of the same recording with one picture per tic give the same pictures from start to end. In a second
-  recording played after it, shadows can differ, because their pattern goes on.

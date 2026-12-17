@@ -8,7 +8,7 @@ players.
 
 ## 1. The thrall flag
 
-There is one more flag, *thrall*, with the value `0x10000000`. It is part of an object's flags, so the state check reads it like any other.
+There is one more flag, *thrall*, with the value `0x10000000`. It is part of an object's flags.
 An object with it is a thrall, alive or dead: a thrall keeps the flag when it dies. An arch-vile that raises a corpse resets the
 flags to those of the type (chapter 06), so that monster is hostile again.
 
@@ -72,9 +72,3 @@ Ordinary monsters still look only for players. They turn on a thrall when it hur
 
 A thrall, alive or dead, is drawn at full brightness, as if its picture were marked as fully bright
 (chapter 09). The shadow effect and the fixed light tables (invulnerability, light visor) still take precedence.
-
-## 7. Verification
-
-- Kill a zombieman: at the earliest 175 tics after its death animation ends it stands up, its kill
-  stays counted once, and it walks towards the nearest visible monster.
-- A thrall's shots pass no damage to the player; shooting it makes it flinch but not turn on you.

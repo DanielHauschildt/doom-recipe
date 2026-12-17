@@ -9,8 +9,7 @@ The description is derived from id Software's GPL release and is under GPLv2 (`.
 
 ## 1. What "correct" means
 
-The same player input must lead to exactly the same game state on every tic. The recordings (demos) in the game
-files test this (chapter 13). So everything that affects the game state must match exactly, including the
+The same player input must lead to exactly the same game state on every tic. So everything that affects the game state must match exactly, including the
 original's mistakes, overflows and roundings. Where the text says "an original mistake that must be kept", keep it.
 Picture and sound must match too, but they never influence the game.
 
@@ -23,13 +22,13 @@ Every rule of this description and of a variant is one of three kinds:
 
 | Kind | What it means | Where it applies |
 |---|---|---|
-| **exact** | the bytes, lines and names themselves are given | everything that other programs or people exchange with the game: game files, recordings, saved games, the command line, the lines of the state check, picture and sound files |
+| **exact** | the bytes, lines and names themselves are given | everything that other programs or people exchange with the game: game files, recordings, saved games, the command line, picture and sound files |
 | **exact result, free method** | what comes out must be the same in every possible case, not only in the recordings. How it is worked out doesn't matter | **every rule that isn't marked otherwise** |
 | **free** | the builder decides | only what is called *free* or *undefined* |
 
-**What comes out** is: the lines of the state check, every picture that is shown or written, which sounds start and stop with which volume and direction,
+**What comes out** is: the game state after every tic, every picture that is shown or written, which sounds start and stop with which volume and direction,
 recordings, saved games, and the messages the player reads. Results count in every case, also where no recording goes: menus, automap,
-intermission, finale, and anything the state check doesn't read. A build that leaves something out or only comes close says so.
+intermission and finale.
 
 **What doesn't come out**, and is therefore up to the builder: how values are stored, in which order things are worked out, what is remembered instead of being worked
 out again, and how many things happen at the same time. Numbered steps tell which effect comes before which. Steps may be merged, swapped or left out if no result
@@ -47,13 +46,12 @@ can ever differ. Before you do that, look at four things that are easy to miss:
 | window, size of the window, devices, folders, and where settings are kept | 01 §8.2 |
 | output rate, resampling and smoothing of sounds | 11 §6.2 |
 | the synthesizer that plays the music | 11 §8 |
-| the layout of the JSON file for finding differences | 14 §5 |
 | speed, as long as a person can play at 35 tics per second | |
 | everything called *undefined* | 00 §5 |
 
 **Why a rule is exact.** Every exact rule is one of two kinds:
 
-- **needed**: changing it changes the game, that is the state check, recordings, saved games or anything a later rule of the game reads.
+- **needed**: changing it changes the game: its state, recordings, saved games or anything a later rule of the game reads.
 - **copied**: changing it changes only pictures or sounds. It is exact so that the game looks and sounds like the original.
 
 Both kinds are exact here. A variant can make copied rules free without touching the game. These copied rules cost the most speed,
@@ -100,7 +98,7 @@ reset. The **level clock** counts tics since the level started.
 
 ## 5. Glossary
 
-Every chapter uses these terms. Those in the table of chapter 14 are also what the state check reads.
+Every chapter uses these terms.
 
 **Objects**
 
@@ -215,7 +213,6 @@ Use the angle tables as they are. Calculated sines differ in the last digits.
 | 10 | status bar, messages, automap, menus, intermission, finale |
 | 11 | sound and music |
 | 12 | recordings and saved games |
-| 13 | what exactly is the target, tests, order of work |
-| 14 | state check and command line |
+| 13 | what exactly is the target, decisions, order of reading |
 | 15 | patches inside game files |
 | 16 | differences between game versions |

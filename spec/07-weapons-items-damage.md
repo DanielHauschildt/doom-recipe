@@ -526,17 +526,6 @@ Some first death states have an action that comes before the draw in step 5. Mos
 8. Refused ammo depends on "exactly the maximum", so one missing bullet makes a whole box disappear.
 9. The player's health stops at 0, the body's doesn't. The gib rule uses the body's.
 
-## 9. Verification
-
-- With scripted draws: an accurate pistol bullet makes 1 draw and an inaccurate one 3 before it flies. A super shotgun blast that hits nothing makes 100. If
-  all 40 BFG rays find an object, they make 640 plus the draws of the damage rule.
-- For each skill, pick up every ammo item and compare with the loads in §0.2, up to the maximum. The backpack doubles the maximums only once.
-- Run out of ammo with different sets of owned weapons and compare with the list in §2.5, especially with 2 shells and with 40 cells.
-- Pick up ammo while holding the fist or pistol with none of it left.
-- Changing a weapon takes (128 − y) ÷ 6 lowering steps, rounded up, then 16 raising steps. The last lowering step and the first raising step are in
-  the same tic.
-- Hurt a player with armor of each class until the points run out. Repeat on the easiest skill and in a sector with special 11.
-
 ## 10. Which action name means which rule
 
 | Action | Rule |

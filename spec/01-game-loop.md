@@ -87,7 +87,7 @@ Options that only other chapters name are described there.
 | `-gameversion`, `-pack` | chapter 16 |
 | `-nodeh` | doesn't apply the patch inside the game file |
 | `-devparm` | developer mode: F1 saves a picture of the screen |
-| `-nodraw` and the options for checking | chapter 14 |
+| `-nodraw` | no picture and no sound; the game stays the same |
 
 **Skill 0 on the command line** gives skill −1. Then the map creates no things except the players and the starting places: no monsters, no
 items.
@@ -586,7 +586,7 @@ missing recording is a fatal error, also in step 7.
 
 Quitting writes the settings file and a recording that is being made. Then the text screen of the lump `ENDOOM` appears: 25 rows of 80
 characters, each as a character byte (DOS character set) and a color byte (lowest 4 bits text color, the next 3 background, the highest
-blinking). It may be left out when the program was started for a check (chapter 14) or has no window.
+blinking). It may be left out when the program has no window.
 
 ## 8. Settings
 
@@ -836,23 +836,3 @@ before is repeated as a precaution. For a received packet:
 next command one step earlier. If it was too far ahead four times in a row, it leaves one step out.
 
 **Leaving.** The leaving packet is sent four times to everybody, with 1/70 second between.
-
-## 11. Checks
-
-Anyone can check these in a running game or by looking at the commands.
-
-- Without input, a command contains only zeros, apart from the check value, and 35 tics run per second.
-- Holding the right arrow gives a turn of −320 in the first 5 commands, and −640 from the sixth on, or −1280 with run.
-- Run and forward give 50. Sideways gives 24 walking and 40 running. Run, strafe, turn right and step right together give 50.
-- Key 3 gives buttons 20. The pause key gives 129 in exactly one command. Saving in slot 3 gives 142, and the file is written at the start
-  of the next tic.
-- Title loop in Ultimate Doom: the title picture stays for 171 tics, the credits for 201. In Doom II the title picture stays for 386 tics.
-- The first draw after the start of a new game is not the first but the second value in `random.json`: 8. Level setup uses up the first
-  draws, so check it with a map without things.
-- After death in a single-player game the level starts again, but monsters behave differently than the first time, because the random
-  sequence goes on.
-- With `-fast -skill 3`, demons walk twice as fast as without.
-- E1M9 leads to E1M4, E2M9 to E2M6, E3M9 to E3M7, E4M9 to E4M3. The secret exit of MAP15 leads to MAP31, that of MAP31 to MAP32, and MAP32
-  leads to MAP16.
-- In Doom II the sky of MAP01 is still there on MAP12 if you walked there. After `idclev12` it is the second one.
-- `iddqd` works, `iiddqd` doesn't. On nightmare only `idclev` works.

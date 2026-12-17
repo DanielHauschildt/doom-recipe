@@ -42,8 +42,7 @@ the menu open, the first tic of a level runs only if the local player came alive
 ### 1.3 References to removed objects
 
 An object may be someone's target, second target, attacker, or the object a sector heard, after it was removed. The reference
-stays and is not "none". Rules that read it see the values it had when it was removed: position, health, flags, type. Only the
-state check reports it as −1 (chapter 14). For saved games see chapter 12.
+stays and is not "none". Rules that read it see the values it had when it was removed: position, health, flags, type. For saved games see chapter 12.
 
 ## 2. States
 
@@ -590,21 +589,3 @@ otherwise.
 | charging | A lost soul in flight (06). It deals damage to the first thing that it touches, which ends the charge (05). It doesn't slow down or float, and floor and ceiling act as in §4.2. Damage takes its momentum away and causes it no pain (07). Cleared at death and when it has no x and y momentum (§4.1) |
 | not in deathmatch | Isn't placed by the map in deathmatch (§5.2) |
 | color | Two bits for the color of a player's clothes: 0 green, 1 gray, 2 brown, 3 red (§7.1, 09) |
-
-## 11. Verification
-
-- After loading a map in single player, the number of draws made so far is one for each object created, plus one for each thing
-  other than a player whose first state has a duration above 0, plus the draws of light specials (chapter 08).
-- A chain of states with duration 0 runs all its actions in one tic. If its last state is followed by state 0, the object is gone
-  in the same tic.
-- A missile launched by a monster in its turn has already moved twice at the end of the tic: the half step of the launch and its
-  first turn.
-- An object without a player on the floor, with x momentum of 10 units and free space, has raw `0x91000` after one tic. With raw
-  `0xFFF` it has 0, with raw `0x1000` it has raw `0xE80`.
-- An object that moves 30 units per tic west makes one attempt, and one that moves 30 units east makes two attempts of 15 units.
-- An object that falls from rest has z momentum −2, −3, −4 units after its first three tics in the air, and starts to move in the
-  second.
-- A charging lost soul that meets the floor: compare the two versions in the table of §4.2.
-- A corpse on nightmare makes draws for coming back only when the level clock is divisible by 32, and never before its step count
-  is 420.
-- A rocket fired at a sky wall vanishes without a sound. When it reaches a sky ceiling from below, it explodes.

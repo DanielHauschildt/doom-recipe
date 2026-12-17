@@ -178,7 +178,7 @@ The file is at most 180224 bytes (`0x2C000`). A longer one is a fatal error, "Sa
 this happens **after** the byte that gives their kind. Nothing is added before that byte and before the map part.
 
 In the tables below every value without a size has 4 bytes. **Unused** means: write 0 and ignore it when loading. Yes is 1 and no is 0. Sound positions, links and other
-internal values aren't stored. States, types, textures, flats and sectors are stored as their numbers (chapter 14).
+internal values aren't stored. States, types, textures, flats and sectors are stored as their numbers: a state by its number in `states.json`, −1 for an empty weapon or flash picture; types by `things.json`; textures, flats and sectors by chapter 03, with texture 0 for none.
 
 ### 5.2 Players
 
@@ -196,8 +196,8 @@ For each player in the game, in order of number, 280 bytes:
 | 32 | player's health |
 | 36 | armor points |
 | 40 | armor class |
-| 44 | 6 powers, in the order of chapter 14 |
-| 68 | 6 keys, in the order of chapter 14 |
+| 44 | 6 powers: invulnerability, berserk, partial invisibility, radiation suit, computer map, light visor |
+| 68 | 6 keys: blue, yellow, red card; blue, yellow, red skull |
 | 92 | backpack |
 | 96 | kills of each of the 4 players by this one (frags) |
 | 112 | carried weapon |
@@ -339,20 +339,3 @@ requests (chapter 01). That same tic then goes on normally, with the loaded leve
 - The level clock has only 24 bits in the file. Higher ones are lost.
 
 Afterward saving is possible, also if the game was loaded during a recording or playback. A running playback ends by loading.
-
-## 7. Verification
-
-Recordings:
-
-- A turn of −640 in the first command is stored as `0xFE` and acts as −512; the next command starts with a rest of −128. 640 is stored as `0x03`, 1280 as `0x05`, −1280 as `0xFB`.
-- Record a game over a level change and play it back: the state check (chapter 14) gives the same lines both times.
-- After *n* tics of a recording within its first level, without a pause, the level clock is *n*.
-- `-maxdemo 1` gives a file of 1010 bytes with one player, the marker included.
-- Play a recording with fast monsters twice in the same run: the second time demons move with a quarter of the durations.
-
-Saved games:
-
-- Description at offset 0, `version 109` at 24, first player at 52, last byte `0x1D`.
-- Save, load and save again at once: players, map values and objects are the same except for the differences in §6.2.
-- Load the same file twice: the random position is the same both times, and equal to that after starting the level anew with the same options.
-- Save while a lift is paused and a fire flicker burns: both are gone after loading. A paused ceiling can still be continued.

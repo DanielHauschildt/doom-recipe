@@ -35,9 +35,3 @@ object's state doesn't go down, and it makes no draws.
 
 Weapon pictures, power timers, damaging floors and the counters for the red and the pickup flash belong to the player's turn
 and run in every tic. Status bar, sound and drawing are unchanged.
-
-## 3. Verification
-
-- A player who sends empty commands: the remaining durations of monsters' states change only in tics before which the level
-  clock was divisible by 8.
-- A rocket fired by a player who then stands still hangs in the air and moves every 8th tic.

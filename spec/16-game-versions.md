@@ -340,11 +340,3 @@ None of these changes the game state. "Otherwise" means all other versions.
 | Step 4 of the title sequence outside Doom II, counted from 0 | from Ultimate on | `CREDIT` | `HELP2` |
 | Sprites, if files were added | 1.2 | every sprite lump is used as it is found | for the first picture named in a lump's name, the last lump with the same name counts. The second, mirrored one uses the lump as found (chapter 03 §4.5) |
 | Music chip | 1.666 | an older way of driving it, which differs between Doom and Doom II | that of version 1.9 (chapter 11) |
-
-## 16.7 Verification
-
-- `freedoom1.wad` runs as Ultimate Doom and `freedoom2.wad` as 1.9, also after renaming the files.
-- `freedoom1.wad` with `-gameversion 1.9` offers three episodes and refuses to warp to episode 4 by cheat.
-- With `-gameversion 1.8` the recordings of both files are refused, because their number is 109.
-- Let a lost soul charge down onto a floor. In Ultimate Doom it bounces; in version 1.9 its vertical momentum is 0 afterwards.
-- The title sequence of `freedoom1.wad` plays four recordings, that of `freedoom2.wad` three.

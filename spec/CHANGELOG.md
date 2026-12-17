@@ -2,6 +2,17 @@
 
 Every spec fix found by a build's desync goes here: date, build, demo, tic, section, cause, fix.
 
+## 2026-12-17 — Recipe standalone: checks moved out
+
+The recipe holds behavior only. The "Checks" and "Verification" sections of all chapters and variants moved word for word to
+`checks/chapters.md` and `checks/variants/`. Chapter 14 (state check and command line for checks) became the test interface
+`checks/state-check.md`, which a `BUILD.md` can name; Paint's section K went to `checks/variants/paint-state-check.md`. Chapter 13
+keeps the target and the decisions; its tests and the score went to `checks/conformance.md`. There is no chapter 14 any more.
+
+Behavior that only chapter 14 had was moved where it is used: how states, types, textures, flats and sectors are numbered in saved
+games, and the order of the six powers and six keys (12 §5). `-nodraw` is now in the options of chapter 01. Remarks such as "the state
+check reads it" were removed from 00, 04, 05, 08, 13, 15 and the variants.
+
 ## 2026-12-15 — Pure spec: behavior only
 
 All chapters, overrides and data labels were rewritten without pseudocode and source names (skill `pure-spec`, branch

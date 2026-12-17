@@ -493,16 +493,3 @@ green becomes the *n*-th color of another group. All other colors stay.
 
 The object's flags hold the player number, times 67108864, under the label color. An object with 0 there keeps its
 colors.
-
-## 5. Checks
-
-- `e1m1` and `E1M1` find the same lump. With a PWAD that has this map, it is the PWAD's lump.
-- For every map of an IWAD, the length of each lump in places 1 to 8 is a multiple of its record size. The sight table
-  has at least (number of sectors)² ÷ 8 bytes.
-- The totals of kills and items after the level start are those that the intermission shows for this skill.
-- Without a deathmatch, the number of draws at the level start is the number of objects created, plus the number of map
-  things with a limited first duration, plus the number of sectors with special 1, 2, 3 or 4.
-- The texture name `-` gives 0, and so does the name of the first texture in `TEXTURE1`.
-- The number of textures is the sum of both texture lumps.
-- All sprites of an IWAD load without an error. With a Doom IWAD the sprites that only Doom II has are without pictures.
-- For player 1, color 112 becomes 96. For player 3, color 127 becomes 47. For player 2, color 111 stays 111.

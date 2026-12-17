@@ -514,15 +514,6 @@ A missile that hits deals roll 8 × its type's damage (chapter 05).
 7. The arch-vile's fire appears at (x, x).
 8. 21 lost souls can exist, because the limit is checked before the next one is made.
 
-## 11. Verification
-
-- With scripted draws: on an unshadowed target a zombieman's attack makes 3 draws and then fires, so the
-  bullet's own draws follow. A shotgun guy does this three times: 3 draws, bullet 1 with its own draws, 3 draws,
-  bullet 2 with its own draws, and so on. The Icon's death explosions make 260.
-- §3.2: test distances around 896 (arch-vile), 196 (revenant) and the caps 160 and 200.
-- §4.3: block every way and compare the order of tries, with exactly two draws.
-- §1: two sound-blocking lines in a row let a shot through the first only.
-
 ## 12. Which action name means which rule
 
 `states.json` names these actions. The names are only labels that link a state to a rule.

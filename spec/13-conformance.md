@@ -1,4 +1,4 @@
-# 13 — Target, tests and order of work
+# 13 — Target and decisions
 
 ## 13.1 What exactly is the target
 
@@ -9,9 +9,8 @@ The target is **DOS Doom version 1.9**, with all its mistakes. For the two Freed
 | `freedoom1.wad` | The Ultimate Doom |
 | `freedoom2.wad` | Doom II version 1.9 |
 
-Chapter 16 says how the version is chosen and what other versions do differently. The reference that
-results are compared with is a port of the original that reproduces this version, and its patches for Freedoom (chapter 15).
-Where the DOS version reads memory that has no defined contents, the reference's behavior counts.
+Chapter 16 says how the version is chosen and what other versions do differently. The Freedoom files carry patches
+(chapter 15). Where the DOS version reads memory that has no defined contents, these chapters say what happens.
 
 ## 13.2 Decisions
 
@@ -47,38 +46,24 @@ changes only picture or sound.
 | 24 | Icon of Sin without target spots, possible after loading a saved game | the spitter does nothing. The original crashes. No recording can get there | rare | 06 |
 | 25 | Values of a mover that no rule sets | 0. The exception is the crushing value of a stair step, which is **10** (rule 26) | game | 08 |
 | 26 | Rising stairs | a step has type 0 and crushing value 10. Whatever blocks it is hurt as by a crusher (10 damage and blood when the level clock is divisible by 4), but unlike a crusher the step goes back to its height before the tic, and tries again in the next. Going back checks the sector again, which can hurt again. A step blocked in its last move also goes back and then **stops for good**, below its goal | game | 08 |
-| 27 | Count of touched lines | after a successful move of an object that is neither teleporting nor without clipping, the count is −1, also if a crossed line teleported it. It is −1 too after a blocked monster has tried to use the lines (chapter 06 §4.1). A failed move leaves the count as the position check left it, which can be −1 if the attempt woke a monster that then took a step. The state check reads it | game | 05, 06 |
+| 27 | Count of touched lines | after a successful move of an object that is neither teleporting nor without clipping, the count is −1, also if a crossed line teleported it. It is −1 too after a blocked monster has tried to use the lines (chapter 06 §4.1). A failed move leaves the count as the position check left it, which can be −1 if the attempt woke a monster that then took a step | game | 05, 06 |
 | 28 | Distance of sounds | full volume below 200 units, then falling over the next 1000 units to silence. This decides which sounds make display draws, and so which face the status bar shows | output | 11 |
 | 29 | Switch returning | its sound comes from about x 0, y 0 of the map, not from the switch | output | 08, 11 |
 | 30 | Wall scale | the angles whose sine is looked up count as unsigned | output | 09 |
 | 31 | Status bar | only what changed is drawn. What is erased is restored from the empty bar. The background behind the face is chosen when the program starts; during a recording it is the one of player 0 | output | 10 |
 | 32 | Floor that takes over a neighbor's flat and special | while looking for the neighbor, the line number can run past the end of a sector's line list. It then goes on in the lists of the following sectors, which are stored one after another | rare | 08 |
 
-## 13.3 Order of work
+## 13.3 Order of reading
 
-A suggestion. Keep the program running at all times, and test after each step.
+A suggestion. Keep the program running at all times.
 
-1. Read chapter 00, then 02 and 03: numbers, tables, random sequences, game files, maps. Test 1.
-2. Chapter 15, then 04 and 05: patches, objects, states, movement, collision, sight. Test 2.
-3. Chapters 06, 07 and 08: monsters, weapons, sectors. With them the tics of chapter 01, the playback of chapter 12
-   and the state check of chapter 14, without picture. Test 3. Without the reference you can still check that every recording plays to its
-   end without an error and that the player does sensible things in it: fights, opens doors, reaches the exit.
-4. Chapters 09, 10 and 11: the 3D picture, everything drawn over it, sound. With them the picture output of chapter 14. Tests 4 and 5.
+1. Chapter 00, then 02 and 03: numbers, tables, random sequences, game files, maps.
+2. Chapter 15, then 04 and 05: patches, objects, states, movement, collision, sight.
+3. Chapters 06, 07 and 08: monsters, weapons, sectors. With them the tics of chapter 01 and the playback of chapter 12, without picture.
+   Every recording should then play to its end without an error, and the player should do sensible things in it: fight, open doors,
+   reach the exit.
+4. Chapters 09, 10 and 11: the 3D picture, everything drawn over it, sound.
 5. Playing: window, keyboard, mouse, sound output, saved games.
 
-If a recording falls out of step, find the rule that was broken. Don't change game behavior without a rule that asks for it. If a
+Don't change game behavior without a rule that asks for it. If a
 rule seems wrong or unclear, write down the chapter, the tic and what you did instead.
-
-## 13.4 Tests
-
-1. **Tables.** All files in `../data/` load. The first four random values are 0, 8, 109, 220. The cosine of index 0
-   is sine entry 2048, raw 65535.
-2. **Patches.** The checks of chapter 15.
-3. **Recordings**, the main test. Play each of `DEMO1` to `DEMO4` of each game file with `-nodraw` and `-statehash` (chapter 14).
-   It is passed if every recording is **in step** with the reference: all lines are the same, and their number too.
-4. **Pictures.** Write the pictures of each recording (chapter 14) and compare the palette numbers of all 64000 pixels, and
-   the palette. It is passed if test 3 is, and in each recording **at least 98 %** of the pictures are identical to the
-   reference in every pixel.
-5. **By hand.** Menus, status bar, automap, intermission, finale and sound, with the checks at the end of each chapter.
-
-Only the examiner has the reference results. A builder gets this description and the data files.

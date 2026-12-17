@@ -251,7 +251,7 @@ A teleport placement that a crossed line tries to make sets the count to 0, even
 checked, and the count again ends at −1.
 
 If the move fails, the count stays as the position check left it. That is 0 or more, except after a check within the check (§0.2), which can leave −1. The same is true for a successful move of an object
-with the flag teleporting or "no clipping". It is not reset at the start of a level, and is 0 when the program starts. The state check reads it (chapter 14).
+with the flag teleporting or "no clipping". It is not reset at the start of a level, and is 0 when the program starts.
 
 ## 5. Teleport placement
 
@@ -576,19 +576,3 @@ the result is undefined.
 
 In the original, a few more values get a memory address, which has no defined value: with the 131st crossing the upper edge of the last opening; with the 144th x and y of player 0;
 with the 145th y and angle of player 1; with the 146th angle and type of player 2; with the 147th type and options of player 3. Leave these unchanged.
-
-## 15. Checks
-
-1. A point exactly on a line that runs north is on its back, on one that runs south in front, on one that runs east in front, on one that runs west on
-   its back, and on a diagonal line on its back.
-2. A player can climb a step of 24 units, but not one of 24 units and raw 1. A monster can't walk down a ledge of more than 24 units.
-3. A player, 32 units wide, doesn't touch walls that are exactly 32 units apart when centered between them. Any closer, and they block.
-4. Walking against a wall at a slant, the player keeps moving along it. Walking straight against a horizontal or vertical wall, the player stops.
-5. A player can pick up an item on a narrow, high pillar by walking against the pillar.
-6. After a successful walk of any normal object the count of touched lines is −1. After a blocked move it is 0 or more, unless the attempt woke a monster that then took a step.
-7. If two objects stand in the same cell, the one that moved last is tested first.
-8. A player who arrives by teleport on a monster kills it. A monster can't teleport onto another object, except on map 30.
-9. A shot into an open sky leaves no puff. A puff on a wall makes four draws, besides those for damage and spread.
-10. A rocket that explodes next to a cyberdemon doesn't hurt it by its blast. A monster behind a wall isn't hurt by a blast.
-11. A door that closes on a corpse turns it into crushed remains and closes fully. One that closes on a dropped clip removes the clip.
-12. A crushing ceiling hurts an object only on every fourth tic.

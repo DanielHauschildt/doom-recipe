@@ -1,6 +1,7 @@
 #!/bin/bash
 # Put together everything a build agent gets: export-build.sh <build> <new folder>
 # Reads doom-builds/heldout-<build>/BUILD.md and the spec commit it names. That commit also holds the variant.
+# Commits before 2026-12-17 still have chapter 14 and the checks inside the chapters; they are exported as they were.
 # BUILD.md and the spec come from commits, and nothing else of doom-builds is read.
 set -euo pipefail
 cd "$(dirname "$0")/.."; B=${DOOM_BUILDS:-../doom-builds}; O=$2; F=heldout-$1/BUILD.md
@@ -26,4 +27,7 @@ if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
   esac
   X=$(row Changes); [ -z "$X" ] || python3 <(git show "$C:$X") spec "$O" >&2
 fi
+# Optional, from 2026-12-17: the test interface a scored build must write. Not part of the recipe (checks/ is never exported otherwise).
+TI=$(row "Test interface")
+if [ -n "$TI" ]; then for f in $TI; do git show "$C:$f"; echo; done > "$O/TEST-INTERFACE.md"; fi
 echo "$1: spec $(git rev-parse --short "$C"), content $(cd "$O" && find spec data -type f 2>/dev/null | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"

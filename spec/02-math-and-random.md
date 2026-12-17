@@ -160,29 +160,3 @@ then replaces the objects. It goes on from the position that the level start has
 **Order.** When a rule needs two draws for a difference, as in a *spread*, the first draw is the one that is subtracted
 from. The difference lies between −255 and 255. If a draw depends on a condition, it happens only if the conditions
 named before it are met.
-
-## 10. Checks
-
-| Calculation | Result |
-|---|---|
-| 3 units × 5 units | 15 units |
-| raw −1 × raw 1 | raw −1 |
-| highest number × highest number | raw −65536 |
-| 1 unit ÷ 0 | highest number |
-| raw −1 ÷ 0 | lowest number |
-| 0 ÷ 0 | highest number |
-| 1 unit ÷ 3 units | raw 21845 |
-| −1 unit ÷ 3 units | raw −21845 |
-| highest number ÷ raw 131072 | raw 1073741823 |
-| highest number ÷ raw 131071 | highest number |
-| Partial angle with longer side raw 100, shorter side 0 | 45° |
-| Partial angle with longer side `0x40000000`, shorter side `0x20000000` | 0 |
-| Angle from (0, 0) to (1 unit, 0) | 0 |
-| Angle from (0, 0) to (0, 1 unit) | `0x3FFFFFFF` |
-| Angle from (0, 0) to (−1 unit, 0) | `0x7FFFFFFF` |
-| Angle from (0, 0) to (0, −1 unit) | `0xC0000000` |
-| Angle from (0, 0) to (1 unit, 1 unit) | `0x1FFFFFFF` |
-| Angle from (0, 0) to (raw 100, 0) | `0x20000000` |
-| Distance for differences of 3 and 4 units | 5.5 units (raw 360448) |
-| First five draws after the start | 8, 109, 220, 222, 241 |
-| Draws 256 and 257 after the start | 0, 8 |
