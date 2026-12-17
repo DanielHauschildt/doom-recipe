@@ -28,7 +28,8 @@ Every rule of this description and of a variant is one of three kinds:
 | **free** | the builder decides | only what is called *free* or *undefined* |
 
 **What comes out** is: the lines of the state check, every picture that is shown or written, which sounds start and stop with which volume and direction,
-recordings, saved games, and the messages the player reads.
+recordings, saved games, and the messages the player reads. Results count in every case, also where no recording goes: menus, automap,
+intermission, finale, and anything the state check doesn't read. A build that leaves something out or only comes close says so.
 
 **What doesn't come out**, and is therefore up to the builder: how values are stored, in which order things are worked out, what is remembered instead of being worked
 out again, and how many things happen at the same time. Numbered steps tell which effect comes before which. Steps may be merged, swapped or left out if no result
@@ -49,6 +50,20 @@ can ever differ. Before you do that, look at four things that are easy to miss:
 | the layout of the JSON file for finding differences | 14 §5 |
 | speed, as long as a person can play at 35 tics per second | |
 | everything called *undefined* | 00 §5 |
+
+**Why a rule is exact.** Every exact rule is one of two kinds:
+
+- **needed**: changing it changes the game, that is the state check, recordings, saved games or anything a later rule of the game reads.
+- **copied**: changing it changes only pictures or sounds. It is exact so that the game looks and sounds like the original.
+
+Both kinds are exact here. A variant can make copied rules free without touching the game. These copied rules cost the most speed,
+because they tie each picture to the one before it, or to the order of the game:
+
+| Copied rule | Where | What it ties together |
+|---|---|---|
+| The picture isn't cleared. What no rule draws stays, and the status bar and the view border only change what has changed | 10 §0.2, §0.5, §1.2; 09 §5.4, §14.1, §15 | each picture to the one before |
+| Shadows blur the pixels already on the screen, with a pattern that goes on from picture to picture | 09 §12.1 | each shadow pixel to the pixels and pictures before |
+| One display sequence for the melt, the face, the intermission and the pitch of sounds | 02 §9, 10 §1.4, 11 §3 | the face to every sound and melt before it |
 
 ## 2. Numbers
 
