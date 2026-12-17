@@ -1,10 +1,11 @@
 # 00 — Words, numbers and how to read this
 
-This is a description of how the game DOOM behaves. It says what happens, in which order and with which
+This is a description of how an engine for the Freedoom game files behaves. It says what happens, in which order and with which
 numbers. It doesn't say how to write the program: any structure is fine as long as the results are the same.
+The behavior is that of id Software's DOOM engine, version 1.9, as released under the GPL. Below, "the original" means that engine.
 
 It contains no game assets. Graphics, sounds, music and levels come from a game file (IWAD) that the player
-supplies: an original `DOOM.WAD` or `DOOM2.WAD`, or the free Freedoom files. The English texts are in `../data/texts.json`.
+supplies: the free Freedoom files (BSD license), or an original `DOOM.WAD` or `DOOM2.WAD` that the player owns. The English texts are in `../data/texts.json`.
 The description is derived from id Software's GPL release and is under GPLv2 (`../LICENSE-GPLv2.txt`).
 
 ## 1. What "correct" means

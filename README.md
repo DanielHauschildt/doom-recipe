@@ -1,6 +1,6 @@
-# doom-spec: rebuild DOOM from a spec
+# doom-spec: a Freedoom engine from a spec
 
-This repository is a complete behavioral specification of the DOOM engine. An agent or a
+This repository is a complete behavioral specification of an engine for the Freedoom game files, which behaves exactly like id Software's GPL DOOM engine. An agent or a
 person can use it to write a **demo-exact** reimplementation in any language, from this
 description alone. It describes behavior only and contains no code. It was written by studying
 the original GPLv2 source, so it isn't a clean-room work and stays under GPLv2. The result loads a user-supplied IWAD: the free
