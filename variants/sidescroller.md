@@ -12,6 +12,12 @@ Nothing in this variant makes a draw.
 
 ## 1. The route
 
+**Maps may be redesigned.** Not every map has a way that works from the side: a door opened by a far switch, a lift that starts raised,
+or a bar that lowers elsewhere can stop the route. A build may therefore change maps for the side view, which is **free**: move, add
+or remove lines, sectors and things, or give a map a route of its own. Each changed level must keep its kinds of monsters and items,
+its keys and exits, the order of the levels, and must be possible to finish from the start. A map that isn't changed gets its route by
+§1.1 to §1.5. A build says which maps it changed.
+
 A route is made for a player's body from its place: when a body becomes a player's body after the things of a level are placed,
 when a player is reborn, and after the body teleports (§2.5). It is made from the map as it is at that moment.
 

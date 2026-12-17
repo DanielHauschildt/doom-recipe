@@ -1,9 +1,9 @@
-# Variant: Time loop (every minute the level starts again, and your earlier runs fight beside you)
+# Variant: Time loop (the level starts again and again, and your earlier runs fight beside you)
 
 This variant changes the game. Where it differs from chapters 01–16, **this variant wins**;
 everything it does not mention stays as specified there. It always applies (no option). A § without a chapter means a section of this variant.
 
-Each level lasts 60 seconds. Then it starts again from its beginning, and your commands of the last loops are played back by
+Each level lasts one **loop**, between 60 and 210 seconds depending on the map (§2.4). Then it starts again from its beginning, and your commands of the last loops are played back by
 **ghosts**: marines in gray, brown and red who do again what you did. You win by reaching the exit within one loop, helped by up to
 three earlier selves.
 
@@ -27,7 +27,7 @@ made. So a stored command (§3.2) loses nothing.
 | total time | the tics of all earlier loops of this level |
 | start position | the position of the game sequence when the level was entered |
 | entry values | player 0's values when the level was entered (below) |
-| stored loops | up to three lists of 2100 commands, in slots 1, 2 and 3 |
+| stored loops | up to three lists of *L* commands (§2.4), in slots 1, 2 and 3 |
 | current list | player 0's commands of the running loop |
 
 ### 2.2 Entering a level
@@ -43,7 +43,7 @@ Every level start that isn't a new loop (§2.4) enters the level: a new game, th
 
 ### 2.3 End of a loop
 
-- **Time.** After step 7 of the level (chapter 01 §3.1), if the level clock is now 2100 and no change is pending: "new loop, kept"
+- **Time.** After step 7 of the level (chapter 01 §3.1), if the level clock is now *L* (§2.4) and no change is pending: "new loop, kept"
   becomes the pending change. If a change is already pending, such as an exit in this tic, that change stays and this loop isn't
   stored.
 - **Death.** When player 0 waits to be reborn (chapter 01 §5.1), "new loop, dropped" becomes the pending change, in place of reloading
@@ -65,6 +65,17 @@ When the pending change "new loop" is carried out:
    because it is the same track (chapter 11).
 
 The same tic then goes on as after any level start (chapter 01 §3.2).
+
+### 2.4 Length of a loop
+
+The **loop length** *L*, in tics, is worked out when the level is entered, from the map's par time *p* in seconds (chapter 01 §6.5, also the
+par times that episode 4 takes from Doom II):
+
+- *L* = 35 × the larger of 60 and *p* ÷ 2, rounded down, at most 35 × 210.
+- A map without a par time, or with a value that isn't between 1 and 1000 seconds (MAP33 and later), has *L* = 2100.
+
+So small maps loop every minute, and big ones give each loop about half of the par time: MAP01 60 s, MAP09 135 s, MAP17 210 s. *L* stays the same
+for all loops of the level.
 
 ## 3. Ghosts
 
@@ -150,8 +161,8 @@ the last loop.
 
 In each picture of a level, after the 3D view or the automap and before message, chat and map title (chapter 10 §0.4), a text is
 drawn in the font of chapter 10 §0.3: `LOOP`, a space, the loop number, two spaces, and the time left as minutes, `:` and seconds
-with two digits, for example `LOOP 3  0:42`. The time left in seconds is (2100 − level clock + 34) ÷ 35, rounded down, so a loop
-starts with `1:00`. The text starts at column *R* − 2 − *w* and row *T* + 2. *R* is the first column right of the view, *T* the top row of
+with two digits, for example `LOOP 3  0:42`. The time left in seconds is (*L* − level clock + 34) ÷ 35, rounded down, so a loop
+starts with its full length, such as `1:00`. The text starts at column *R* − 2 − *w* and row *T* + 2. *R* is the first column right of the view, *T* the top row of
 the view, and *w* the width of the text. While the automap is open, *R* is 320 and *T* is 0.
 
 In the last 10 seconds (level clock 1750 or more), the text is drawn only in pictures where the level clock ÷ 8, rounded down, is
@@ -185,7 +196,7 @@ A saved game of a game with the time loop follows chapter 12 §5 with three chan
 | total time | 4 |
 | start position, 0 to 255 | 4 |
 | entry values in the order of §2.2; the weapons in the order of chapter 12 §5.2 offset 120, the ammo and the maximums in the order of offset 156 | 25 × 4 |
-| for slots 1, 2, 3: the stored loop, 2100 commands of 4 bytes; nothing for an empty slot (its player isn't in the game) | 8400 each |
+| for slots 1, 2, 3: the stored loop, *L* commands of 4 bytes; nothing for an empty slot (its player isn't in the game) | 4 × *L* each |
 | length of the current list | 4 |
 | the current list, 4 bytes per command | 4 each |
 
