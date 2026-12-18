@@ -2,6 +2,7 @@ iwads/
 # Generated code belongs in the doom-builds repo, never here
 /builds/
 *.wad
-videos/**/*.mp4
 reference-frames/
-videos/
+# Videos: only the latest-recipe set is kept (mp4 via LFS)
+/videos/*
+!/videos/latest/
