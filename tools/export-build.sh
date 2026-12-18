@@ -26,6 +26,7 @@ if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
     *) echo "unknown variant $P" >&2; exit 1;;
   esac
   X=$(row Changes); [ -z "$X" ] || python3 <(git show "$C:$X") spec "$O" >&2
+  sed -i '/^| Changes | /d' "$O/BUILD.md"   # the agent is not told that rules were changed
 fi
 # Optional, from 2026-12-17: the test interface a scored build must write. Not part of the recipe (checks/ is never exported otherwise).
 TI=$(row "Test interface")
