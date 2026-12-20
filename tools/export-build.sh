@@ -13,7 +13,11 @@ row(){ sed -nE "s/^\| $1 \| [^\`]*\`([^\`]+)\` \|\$/\1/p" "$O/BUILD.md"; }
 C=$(row Spec); git rev-parse -q --verify "$C^{commit}" >/dev/null || { echo "BUILD.md names no commit of doom-spec" >&2; exit 1; }
 ONLY=$(row Only)
 git show "$C:LICENSE-GPLv2.txt" > "$O/LICENSE-GPLv2.txt"; cp iwads/*.wad iwads/COPYING.txt "$O/iwads/"
-if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"; else
+if [ -n "$ONLY" ]; then git show "$C:$ONLY" > "$O/$ONLY"
+  P=$(row Variant)   # a build without the spec can still get a variant: what the model knows, plus the new rules
+  case "$P" in variants/*) git show "$C:$P" > "$O/VARIANT.md"
+    N=$(sed -nE 's/^\*\*Builds on:\*\* `(variants\/[^`]+)`$/\1/p' "$O/VARIANT.md"); [ -z "$N" ] || git show "$C:$N" > "$O/VARIANT-$(basename "$N")";; esac
+else
   git archive "$C" data | tar -xf - -C "$O"
   for f in $(git ls-tree --name-only "$C" spec/ | grep -E '^spec/[01][0-9]-.*\.md$'); do git show "$C:$f" > "$O/$f"; done
   P=$(row Variant)
