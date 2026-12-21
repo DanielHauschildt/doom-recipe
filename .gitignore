@@ -6,5 +6,5 @@ reference-frames/
 # Videos: only the latest-recipe set is kept (mp4 via LFS)
 /videos/*
 !/videos/latest/
-# Game data of the playable version, copied by gtm/blog/build_site.py
-/gtm/blog/html/play/freedoom1/
+# The playable version: copied from its build by gtm/blog/build_site.py
+/gtm/blog/html/play/
