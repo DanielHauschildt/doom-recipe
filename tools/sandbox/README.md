@@ -8,7 +8,7 @@ the sandbox and scores the result afterwards, **zero-shot** (no feedback to the 
 
 | Layer | Mechanism | Verified |
 |---|---|---|
-| Separate user | `doombuild` (uid 1002); `/home/user` is 750, `/tmp/claude-1000` is 700 | `ls`/`cat` → Permission denied |
+| Separate user | `doombuild` (uid 1002); `the owner's home folder` is 750, `/tmp/claude-1000` is 700 | `ls`/`cat` → Permission denied |
 | No Doom files readable | `find / -iname '*doom*' -o -iname '*.wad' …` as `doombuild` | only unrelated system files |
 | Network | `/usr/local/sbin/doombuild-firewall` (systemd `doombuild-firewall.service`): iptables owner match, the uid may only connect to `127.0.0.1:8899`; IPv6 rejected | direct GitHub/Anthropic and local ports blocked |
 | Domain allowlist | tinyproxy on `127.0.0.1:8899` (`/etc/tinyproxy/tinyproxy.conf`, `/etc/tinyproxy/filter`, AppArmor local rule) allowing only `api.anthropic.com`, `console.anthropic.com`, `platform.claude.com`, `claude.ai`, `statsig.anthropic.com` | GitHub, crates.io, Google → refused |

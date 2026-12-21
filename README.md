@@ -29,12 +29,9 @@ code, built by `tools/reference/`. A reference is optional for the method: build
 | `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
 | `tools/reference/` | Builds the reference port (Chocolate Doom + state hash) |
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
-| `.claude/skills/pure-spec/` | How to write the spec: behavior only, no code. Checked by `tools/check-pure.py` |
-| `gtm/`, `ads/` | Go-to-market plans and ad material. Not part of the spec; large media is in Git LFS |
-| `GOAL.md` | The full task: four builds (Rust, WAT, WGSL/wgpu, Forth), videos, benchmark, self-improving spec loop |
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
-**No generated code in this repo.** Engines built from the spec live in the separate private repo
+**No generated code in this repo.** Engines built from the spec live in the separate repo
 `doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` with the technical
 details, which names a variant and a commit of this repo, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the variant, the spec and
 the IWADs. Build agents never see any generated code.
@@ -59,7 +56,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).
 - Reference hashes: generated for all Freedoom demos.
-- Results of the zero-shot builds: `results/scoreboard.md`. Not done yet: the benchmark (see `GOAL.md`).
+- Results of the zero-shot builds: `results/scoreboard.md`. Not done yet: the benchmark.
 
 ## License
 
