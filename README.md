@@ -1,4 +1,8 @@
-# doom-spec: a Freedoom engine from a spec
+# DOOM recipe: a Freedoom engine from a spec
+
+**Try it:** [play one build in the browser](https://danielhauschildt.com/posts/20261221152000-can-it-generate-doom/#on-your-own-graphics-card) (needs WebGPU) ·
+[build your own with one prompt](https://danielhauschildt.com/posts/20261221152000-can-it-generate-doom/#build-it-yourself) ·
+[the article: Can it generate DOOM?](https://danielhauschildt.com/posts/20261221152000-can-it-generate-doom/)
 
 This repository is a complete behavioral specification of an engine for the Freedoom game files, which behaves exactly like id Software's GPL DOOM engine. An agent or a
 person can use it to write a **demo-exact** reimplementation in any language, from this
