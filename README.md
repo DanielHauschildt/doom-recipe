@@ -31,8 +31,8 @@ code, built by `tools/reference/`. A reference is optional for the method: build
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
 | `iwads/` | Not committed. Run `tools/fetch-freedoom.sh` |
 
-**No generated code in this repo.** Engines built from the spec live in the separate repo
-`doom-builds`, cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` with the technical
+**No generated code in this repo.** Engines built from the spec live in a separate repo,
+`doom-builds` (not public yet), cloned next to this one (or set `DOOM_BUILDS`). Each has a `BUILD.md` with the technical
 details, which names a variant and a commit of this repo, and a `src/` with the result. `tools/start-build.sh <build> <new user>` starts a fresh agent with exactly that `BUILD.md`, the variant, the spec and
 the IWADs. Build agents never see any generated code.
 

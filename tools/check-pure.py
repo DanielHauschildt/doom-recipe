@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Report code and source names left in the spec: check-pure.py [file …]. Default: all chapters and variants.
-Rules: .claude/skills/pure-spec/SKILL.md. Exit status 1 if anything is found."""
+Rule: the spec describes behavior only, with no code, pseudocode or names from the source. Exit status 1 if anything is found."""
 import glob, os, re, sys
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 files = sys.argv[1:] or sorted(glob.glob(root + "/spec/[01]*.md") + glob.glob(root + "/variants/*.md"))
