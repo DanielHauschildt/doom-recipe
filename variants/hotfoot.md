@@ -1,4 +1,4 @@
-# Variant: Superhot (time moves when you move)
+# Variant: Hotfoot (time moves when you move)
 
 This variant changes the game. Where it differs from chapters 01–16, **this variant wins**;
 everything it does not mention stays as specified there. It always applies (no option). A § without a chapter means a section of this variant.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Add the rules of the variants superhot, necromancer, noir and paint to an instrumented Chocolate Doom tree (after build.sh).
-Usage: overrides.py <chocolate-doom dir>. Choose at run time: DOOM_OVERRIDE=superhot|necromancer|noir|paint."""
+"""Add the rules of the variants hotfoot, necromancer, noir and paint to an instrumented Chocolate Doom tree (after build.sh).
+Usage: overrides.py <chocolate-doom dir>. Choose at run time: DOOM_OVERRIDE=hotfoot|necromancer|noir|paint."""
 import sys, os
 root = sys.argv[1] + "/src/"
 def patch(path, *subs):
@@ -17,7 +17,7 @@ def within(path, start, end, old, new, count=1):
 
 open(root + "override.h", "w").write('''#ifndef OVERRIDE_H
 #define OVERRIDE_H
-extern int ov_superhot, ov_necro, ov_noir, ov_paint;
+extern int ov_hotfoot, ov_necro, ov_noir, ov_paint;
 #define MF_THRALL 0x10000000
 #define THRALL(m) (ov_necro && ((m)->flags & MF_THRALL))
 #endif
@@ -25,13 +25,13 @@ extern int ov_superhot, ov_necro, ov_noir, ov_paint;
 open(root + "override.c", "w").write('''#include <stdlib.h>
 #include <string.h>
 #include "override.h"
-int ov_superhot, ov_necro, ov_noir, ov_paint;
+int ov_hotfoot, ov_necro, ov_noir, ov_paint;
 __attribute__((constructor)) static void ov_init(void)
 {
     const char *s = getenv("DOOM_OVERRIDE");
     if (!s || !*s) return;
-    ov_superhot = !strcmp(s, "superhot"); ov_necro = !strcmp(s, "necromancer"); ov_noir = !strcmp(s, "noir"); ov_paint = !strcmp(s, "paint");
-    if (!ov_superhot && !ov_necro && !ov_noir && !ov_paint) abort();
+    ov_hotfoot = !strcmp(s, "hotfoot"); ov_necro = !strcmp(s, "necromancer"); ov_noir = !strcmp(s, "noir"); ov_paint = !strcmp(s, "paint");
+    if (!ov_hotfoot && !ov_necro && !ov_noir && !ov_paint) abort();
 }
 ''')
 patch("CMakeLists.txt", ("z_zone.c            z_zone.h", "z_zone.c            z_zone.h\n    override.c          override.h"))
@@ -40,7 +40,7 @@ for f in ("doom/p_tick.c", "doom/p_mobj.c", "doom/p_inter.c", "doom/p_enemy.c", 
           "doom/r_plane.c", "doom/r_segs.c", "doom/r_things.c", "i_video.c"):
     s = open(root + f).read(); i = s.index("#include"); open(root + f, "w").write(s[:i] + INC + s[i:])
 
-# superhot
+# hotfoot
 patch("doom/p_tick.c", ('#include "doomstat.h"\n', '#include "doomstat.h"\n#include "d_event.h"\n'))
 patch("doom/p_tick.c",
  ("void P_Ticker (void)\n{\n    int\t\ti;\n", '''static void P_RunFrozen (void)
@@ -67,7 +67,7 @@ void P_Ticker (void)
     int		i;
     int		world = 1;
 '''),
- ("    for (i=0 ; i<MAXPLAYERS ; i++)\n\tif (playeringame[i])\n\t    P_PlayerThink", '''    if (ov_superhot)
+ ("    for (i=0 ; i<MAXPLAYERS ; i++)\n\tif (playeringame[i])\n\t    P_PlayerThink", '''    if (ov_hotfoot)
     {
         world = (leveltime & 7) == 0;
         for (i=0 ; i<MAXPLAYERS ; i++)

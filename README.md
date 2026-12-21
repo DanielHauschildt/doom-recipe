@@ -16,6 +16,8 @@ code, built by `tools/reference/`. A reference is optional for the method: build
 
 ## Contents
 
+The public copy of this repo holds the recipe (`spec/`, `data/`, `variants/`) and `tools/`. Paths marked † are not in it.
+
 | Path | What |
 |---|---|
 | `spec/00-conventions.md` | **Start here.** Notation, integer semantics, chapter map |
@@ -23,9 +25,9 @@ code, built by `tools/reference/`. A reference is optional for the method: build
 | `spec/13-conformance.md` | Which original behavior to target, decisions, order of reading. There is no chapter 14 |
 | `spec/15-iwad-dehacked.md` | The DEHACKED subset that the Freedoom IWADs need |
 | `variants/` | New behavior, one file per game variant. See `variants/README.md` for how spec, variant, build and artifact depend on each other |
-| `checks/` | **Not part of the recipe.** Checks moved out of the chapters and variants, the test interface `state-check.md`, and how builds are scored |
+| `checks/` † | **Not part of the recipe.** Checks moved out of the chapters and variants, the test interface `state-check.md`, and how builds are scored |
 | `data/` | Exact tables extracted from the GPL source (states, things, trig, RNG, …) |
-| `reference-hashes/` | Reference hashes for all 8 Freedoom demos (38,897 tics) |
+| `reference-hashes/` † | Reference hashes for all 8 Freedoom demos (38,897 tics) |
 | `tools/extract_tables.py`, `tools/plain_data.py` | Regenerate `data/`: extract the values from the GPL source, then give them plain labels |
 | `tools/reference/` | Builds the reference port (Chocolate Doom + state hash) |
 | `tools/compare-hashes.py` | Scores a build: sync tics, first desync, which chapter to look at |
@@ -40,7 +42,7 @@ the IWADs. Build agents never see any generated code.
 
 1. An implementing agent reads `spec/00` and `spec/13`, then follows the order of reading in `spec/13.3`.
 2. `tools/fetch-freedoom.sh` downloads the Freedoom IWADs.
-3. Scoring happens outside the build, with the test interface of `checks/state-check.md`:
+3. Scoring happens outside the build, with the test interface of `checks/state-check.md` (†):
    ```
    your-engine -iwad iwads/freedoom2.wad -playdemo DEMO1 -nodraw -statehash out.txt
    tools/compare-hashes.py reference-hashes/freedoom2-DEMO1.txt out.txt
@@ -56,7 +58,7 @@ fix **the spec** and record it in `spec/CHANGELOG.md`. Don't silently patch the 
   Doom: the overflow emulations, renderer details and sound formats (list in
   `spec/13.1`).
 - Reference hashes: generated for all Freedoom demos.
-- Results of the zero-shot builds: `results/scoreboard.md`. Not done yet: the benchmark.
+- Results of the zero-shot builds: `results/scoreboard.md` (†). Not done yet: the benchmark.
 
 ## License
 
