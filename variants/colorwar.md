@@ -1,4 +1,4 @@
-# Variant: Paint (shoot color, nobody dies)
+# Variant: Color War (shoot color, nobody dies)
 
 **Builds on:** `variants/views.md`
 

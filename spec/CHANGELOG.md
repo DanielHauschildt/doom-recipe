@@ -6,7 +6,7 @@ Every spec fix found by a build's desync goes here: date, build, demo, tic, sect
 
 The recipe holds behavior only. The "Checks" and "Verification" sections of all chapters and variants moved word for word to
 `checks/chapters.md` and `checks/variants/`. Chapter 14 (state check and command line for checks) became the test interface
-`checks/state-check.md`, which a `BUILD.md` can name; Paint's section K went to `checks/variants/paint-state-check.md`. Chapter 13
+`checks/state-check.md`, which a `BUILD.md` can name; Color War's section K went to `checks/variants/colorwar-state-check.md`. Chapter 13
 keeps the target and the decisions; its tests and the score went to `checks/conformance.md`. There is no chapter 14 any more.
 
 Behavior that only chapter 14 had was moved where it is used: how states, types, textures, flats and sectors are numbered in saved
@@ -232,6 +232,6 @@ first build. Not yet proven by a build.
   playing without an output option.
 - 05 §14.2: whose body is made at a start with a changed type. Checked in the original.
 - 06 §8: a cube without y momentum is undefined. 10: no closing sound after quitting (checked in the original); map titles from MAP33 on refer to 16 §16.6.
-- `variants/paint.md`, `variants/views.md`: points the builder had to decide. Those that affect the game were compared with `tools/reference/paint.c`.
+- `variants/colorwar.md`, `variants/views.md`: points the builder had to decide. Those that affect the game were compared with `tools/reference/paint.c`.
 
-Source: REPORT.md of heldout-pure-spec, -changed, -views and -paint. No rule that decides a recording was changed. Not yet proven by a build; `heldout-fast` is the first with this version.
+Source: REPORT.md of heldout-pure-spec, -changed, -views and -paint (now -colorwar). No rule that decides a recording was changed. Not yet proven by a build; `heldout-fast` is the first with this version.

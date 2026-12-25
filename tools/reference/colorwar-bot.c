@@ -11,7 +11,7 @@
 #include "r_main.h"
 #include "m_bbox.h"
 #include "d_event.h"
-#include "paint.h"
+#include "colorwar.h"
 
 static FILE *out; static int on = -1, giveup = -1, T;
 static unsigned rnd = 12345;

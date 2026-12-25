@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Add the rules of the variants hotfoot, necromancer, noir and paint to an instrumented Chocolate Doom tree (after build.sh).
-Usage: overrides.py <chocolate-doom dir>. Choose at run time: DOOM_OVERRIDE=hotfoot|necromancer|noir|paint."""
+"""Add the rules of the variants hotfoot, necromancer, noir and colorwar to an instrumented Chocolate Doom tree (after build.sh).
+Usage: overrides.py <chocolate-doom dir>. Choose at run time: DOOM_OVERRIDE=hotfoot|necromancer|noir|colorwar."""
 import sys, os
 root = sys.argv[1] + "/src/"
 def patch(path, *subs):
@@ -17,7 +17,7 @@ def within(path, start, end, old, new, count=1):
 
 open(root + "override.h", "w").write('''#ifndef OVERRIDE_H
 #define OVERRIDE_H
-extern int ov_hotfoot, ov_necro, ov_noir, ov_paint;
+extern int ov_hotfoot, ov_necro, ov_noir, ov_colorwar;
 #define MF_THRALL 0x10000000
 #define THRALL(m) (ov_necro && ((m)->flags & MF_THRALL))
 #endif
@@ -25,13 +25,13 @@ extern int ov_hotfoot, ov_necro, ov_noir, ov_paint;
 open(root + "override.c", "w").write('''#include <stdlib.h>
 #include <string.h>
 #include "override.h"
-int ov_hotfoot, ov_necro, ov_noir, ov_paint;
+int ov_hotfoot, ov_necro, ov_noir, ov_colorwar;
 __attribute__((constructor)) static void ov_init(void)
 {
     const char *s = getenv("DOOM_OVERRIDE");
     if (!s || !*s) return;
-    ov_hotfoot = !strcmp(s, "hotfoot"); ov_necro = !strcmp(s, "necromancer"); ov_noir = !strcmp(s, "noir"); ov_paint = !strcmp(s, "paint");
-    if (!ov_hotfoot && !ov_necro && !ov_noir && !ov_paint) abort();
+    ov_hotfoot = !strcmp(s, "hotfoot"); ov_necro = !strcmp(s, "necromancer"); ov_noir = !strcmp(s, "noir"); ov_colorwar = !strcmp(s, "colorwar");
+    if (!ov_hotfoot && !ov_necro && !ov_noir && !ov_colorwar) abort();
 }
 ''')
 patch("CMakeLists.txt", ("z_zone.c            z_zone.h", "z_zone.c            z_zone.h\n    override.c          override.h"))
@@ -167,35 +167,35 @@ for f, n in (("doom/r_plane.c", 1), ("doom/r_segs.c", 2), ("doom/r_things.c", 1)
     s = open(root + f).read(); assert s.count(LIGHT) == n, (f, s.count(LIGHT))
     open(root + f, "w").write(s.replace(LIGHT, LIGHT + " - 2*ov_noir"))
 patch("doom/r_things.c", ("\t+extralight;", "\t+extralight - 2*ov_noir;"))
-# paint (rules in paint.c)
+# colorwar (rules in colorwar.c)
 import shutil
 here = os.path.dirname(os.path.abspath(__file__))
-for f in ("paint.c", "paint.h", "paint-bot.c"): shutil.copy(os.path.join(here, f), root + "doom/" + f)
-patch("doom/CMakeLists.txt", ("            statehash.c", "            statehash.c\n            paint.c        paint.h        paint-bot.c"))
+for f in ("colorwar.c", "colorwar.h", "colorwar-bot.c"): shutil.copy(os.path.join(here, f), root + "doom/" + f)
+patch("doom/CMakeLists.txt", ("            statehash.c", "            statehash.c\n            colorwar.c        colorwar.h        colorwar-bot.c"))
 for f in ("p_tick", "p_mobj", "p_inter", "p_enemy", "p_map", "p_user", "p_pspr", "p_setup", "g_game"):
     f = "doom/%s.c" % f
     s = open(root + f).read(); i = s.rindex("\n#include", 0, s.index("\n{")) + 1; i = s.index("\n", i) + 1
-    open(root + f, "w").write(s[:i] + '#include "paint.h"\n' + s[i:])
+    open(root + f, "w").write(s[:i] + '#include "colorwar.h"\n' + s[i:])
 patch("doom/p_setup.c", ("    P_SpawnSpecials ();\n", "    P_SpawnSpecials ();\n    PT_Level ();\n"))
 patch("doom/p_tick.c", ("    leveltime++;	\n", "    leveltime++;	\n    PT_EndTic ();\n"))
-within("doom/g_game.c", "\nvoid G_PlayerReborn (", "\n}", "	p->maxammo[i] = maxammo[i]; \n", "	p->maxammo[i] = maxammo[i]; \n    if (ov_paint) PT_Reborn (p);\n")
+within("doom/g_game.c", "\nvoid G_PlayerReborn (", "\n}", "	p->maxammo[i] = maxammo[i]; \n", "	p->maxammo[i] = maxammo[i]; \n    if (ov_colorwar) PT_Reborn (p);\n")
 patch("doom/p_user.c",
- ("    if (player->mo->reactiontime)\n", "    if (ov_paint) PT_Player (player);\n    if (player->mo->reactiontime)\n"),
- ("cmd->forwardmove*2048)", "ov_paint ? PT_Push (player, cmd->forwardmove*2048) : cmd->forwardmove*2048)"),
- ("cmd->sidemove*2048)", "ov_paint ? PT_Push (player, cmd->sidemove*2048) : cmd->sidemove*2048)"),
- ("	if (player->weaponowned[newweapon]\n", "	if (player->weaponowned[newweapon]\n	    && !(ov_paint && newweapon == wp_bfg && pt[player-players].meter < 100)\n"))
-within("doom/p_mobj.c", "\nvoid P_XYMovement (", "\n}", "ymove > MAXMOVE/2)", "ymove > MAXMOVE/2\n	    || (ov_paint && player && (xmove < -MAXMOVE/2 || ymove < -MAXMOVE/2)))")
-within("doom/p_mobj.c", "\nvoid P_ExplodeMissile (", "\n}", "    mo->momx = mo->momy = mo->momz = 0;\n", "    if (ov_paint) PT_Explode (mo);\n    mo->momx = mo->momy = mo->momz = 0;\n")
-within("doom/p_mobj.c", "\nvoid P_MobjThinker (", "\n}", "    if ( (mobj->z != mobj->floorz)\n", "    if (ov_paint) PT_Trail (mobj);\n    if ( (mobj->z != mobj->floorz)\n")
-within("doom/p_mobj.c", "\nvoid P_MobjThinker (", "\n}", "	if (! (mobj->flags & MF_COUNTKILL) )", "	if (ov_paint && (mobj->flags & MF_SURRENDERED)) return;\n	if (! (mobj->flags & MF_COUNTKILL) )")
+ ("    if (player->mo->reactiontime)\n", "    if (ov_colorwar) PT_Player (player);\n    if (player->mo->reactiontime)\n"),
+ ("cmd->forwardmove*2048)", "ov_colorwar ? PT_Push (player, cmd->forwardmove*2048) : cmd->forwardmove*2048)"),
+ ("cmd->sidemove*2048)", "ov_colorwar ? PT_Push (player, cmd->sidemove*2048) : cmd->sidemove*2048)"),
+ ("	if (player->weaponowned[newweapon]\n", "	if (player->weaponowned[newweapon]\n	    && !(ov_colorwar && newweapon == wp_bfg && pt[player-players].meter < 100)\n"))
+within("doom/p_mobj.c", "\nvoid P_XYMovement (", "\n}", "ymove > MAXMOVE/2)", "ymove > MAXMOVE/2\n	    || (ov_colorwar && player && (xmove < -MAXMOVE/2 || ymove < -MAXMOVE/2)))")
+within("doom/p_mobj.c", "\nvoid P_ExplodeMissile (", "\n}", "    mo->momx = mo->momy = mo->momz = 0;\n", "    if (ov_colorwar) PT_Explode (mo);\n    mo->momx = mo->momy = mo->momz = 0;\n")
+within("doom/p_mobj.c", "\nvoid P_MobjThinker (", "\n}", "    if ( (mobj->z != mobj->floorz)\n", "    if (ov_colorwar) PT_Trail (mobj);\n    if ( (mobj->z != mobj->floorz)\n")
+within("doom/p_mobj.c", "\nvoid P_MobjThinker (", "\n}", "	if (! (mobj->flags & MF_COUNTKILL) )", "	if (ov_colorwar && (mobj->flags & MF_SURRENDERED)) return;\n	if (! (mobj->flags & MF_COUNTKILL) )")
 within("doom/g_game.c", "\nvoid G_ReadDemoTiccmd (", "\n}", "    cmd->buttons = (unsigned char)*demo_p++; \n", "    cmd->buttons = (unsigned char)*demo_p++; \n    { extern void BOT_Cmd (ticcmd_t *); BOT_Cmd (cmd); }\n")
 # damage
-within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "    if ( !(target->flags & MF_SHOOTABLE) )\n", "    if (ov_paint && target->player && target->player->mo != target) return;\n    if ( !(target->flags & MF_SHOOTABLE) )\n")
-within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "	if ( damage < 1000\n", "	if (ov_paint && pt[player-players].protect) return;\n	if ( damage < 1000\n")
-within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "    // do the damage	\n", "    if (ov_paint && player && !player->health) { PT_Cover (player, source); return; }\n    // do the damage	\n")
-within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "	P_KillMobj (source, target);\n", "	if (ov_paint && PT_IsMonster (target)) { PT_Surrender (target, inflictor, source); return; }\n	P_KillMobj (source, target);\n")
+within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "    if ( !(target->flags & MF_SHOOTABLE) )\n", "    if (ov_colorwar && target->player && target->player->mo != target) return;\n    if ( !(target->flags & MF_SHOOTABLE) )\n")
+within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "	if ( damage < 1000\n", "	if (ov_colorwar && pt[player-players].protect) return;\n	if ( damage < 1000\n")
+within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "    // do the damage	\n", "    if (ov_colorwar && player && !player->health) { PT_Cover (player, source); return; }\n    // do the damage	\n")
+within("doom/p_inter.c", "\nP_DamageMobj\n", "\n}", "	P_KillMobj (source, target);\n", "	if (ov_colorwar && PT_IsMonster (target)) { PT_Surrender (target, inflictor, source); return; }\n	P_KillMobj (source, target);\n")
 # pickups
-within("doom/p_inter.c", "\nP_GiveWeapon\n", "\n}", "    if (netgame\n", """    if (ov_paint)
+within("doom/p_inter.c", "\nP_GiveWeapon\n", "\n}", "    if (netgame\n", """    if (ov_colorwar)
     {
 	if (weapon == wp_bfg)
 	{
@@ -220,20 +220,20 @@ within("doom/p_inter.c", "\nP_GiveWeapon\n", "\n}", "    if (netgame\n", """    
     }
     if (netgame
 """)
-within("doom/p_inter.c", "\nP_GiveAmmo\n", "\n}", "    if ( player->ammo[ammo] ==", "    if (ov_paint) return PT_Tank (player, num > 1 ? 80 : num ? 20 : 10);\n    if ( player->ammo[ammo] ==")
-patch("doom/p_inter.c", ("	for (i=0 ; i<NUMAMMO ; i++)\n	    P_GiveAmmo (player, i, 1);\n", "	if (ov_paint) player->ammo[am_clip] = player->maxammo[am_clip];\n	else\n	for (i=0 ; i<NUMAMMO ; i++)\n	    P_GiveAmmo (player, i, 1);\n"))
+within("doom/p_inter.c", "\nP_GiveAmmo\n", "\n}", "    if ( player->ammo[ammo] ==", "    if (ov_colorwar) return PT_Tank (player, num > 1 ? 80 : num ? 20 : 10);\n    if ( player->ammo[ammo] ==")
+patch("doom/p_inter.c", ("	for (i=0 ; i<NUMAMMO ; i++)\n	    P_GiveAmmo (player, i, 1);\n", "	if (ov_colorwar) player->ammo[am_clip] = player->maxammo[am_clip];\n	else\n	for (i=0 ; i<NUMAMMO ; i++)\n	    P_GiveAmmo (player, i, 1);\n"))
 # collisions and shots
 patch("doom/p_map.c",
  ("	return !solid;\n    }\n	\n    return !(thing->flags & MF_SOLID);", """	return !solid;
     }
-    if (ov_paint && thing->player && tmthing->player
+    if (ov_colorwar && thing->player && tmthing->player
 	&& abs(thing->x - tmthing->x) < blockdist && abs(thing->y - tmthing->y) < blockdist) return true;
     return !(thing->flags & MF_SOLID);"""),
- ("	P_DamageMobj (thing, tmthing, tmthing, damage);\n", "	if (ov_paint) PT_Splat (thing->x, thing->y, 32, THEIRS, NULL);\n	P_DamageMobj (thing, tmthing, tmthing, damage);\n"),
- ("	if (li->frontsector->ceilingpic == skyflatnum)\n", "	if (ov_paint) paint_hit (x, y, frac);\n	if (li->frontsector->ceilingpic == skyflatnum)\n"),
- ("    // Spawn bullet puffs or blod spots,\n", "    if (ov_paint) paint_hit (x, y, frac);\n    // Spawn bullet puffs or blod spots,\n"),
+ ("	P_DamageMobj (thing, tmthing, tmthing, damage);\n", "	if (ov_colorwar) PT_Splat (thing->x, thing->y, 32, THEIRS, NULL);\n	P_DamageMobj (thing, tmthing, tmthing, damage);\n"),
+ ("	if (li->frontsector->ceilingpic == skyflatnum)\n", "	if (ov_colorwar) paint_hit (x, y, frac);\n	if (li->frontsector->ceilingpic == skyflatnum)\n"),
+ ("    // Spawn bullet puffs or blod spots,\n", "    if (ov_colorwar) paint_hit (x, y, frac);\n    // Spawn bullet puffs or blod spots,\n"),
  ("    // keep checking (crush other things)	\n", "    // keep checking (crush other things)	\n"),
- ("    // crunch bodies to giblets\n", "    if (ov_paint && (thing->flags & MF_SURRENDERED)) return true;\n    // crunch bodies to giblets\n"),
+ ("    // crunch bodies to giblets\n", "    if (ov_colorwar && (thing->flags & MF_SURRENDERED)) return true;\n    // crunch bodies to giblets\n"),
  ("boolean PTR_ShootTraverse (intercept_t* in)\n", """static angle_t paint_angle; static int paint_washit;
 static void paint_hit (fixed_t x, fixed_t y, fixed_t frac)
 {
@@ -246,35 +246,35 @@ static void paint_hit (fixed_t x, fixed_t y, fixed_t frac)
 boolean PTR_ShootTraverse (intercept_t* in)
 """))
 within("doom/p_map.c", "\nP_LineAttack\n", "\n}", "    angle >>= ANGLETOFINESHIFT;\n", "    paint_angle = angle; paint_washit = 0;\n    angle >>= ANGLETOFINESHIFT;\n")
-within("doom/p_map.c", "\nP_LineAttack\n", "\n}", "		     PTR_ShootTraverse );", "		     PTR_ShootTraverse );\n    if (ov_paint && !paint_washit && t1->player && distance == MISSILERANGE) PT_Drips (t1, paint_angle, -1);")
+within("doom/p_map.c", "\nP_LineAttack\n", "\n}", "		     PTR_ShootTraverse );", "		     PTR_ShootTraverse );\n    if (ov_colorwar && !paint_washit && t1->player && distance == MISSILERANGE) PT_Drips (t1, paint_angle, -1);")
 # weapons
 W = "doom/p_pspr.c"
-within(W, "\nboolean P_CheckAmmo (", "\n}", "    ammo = weaponinfo", "    if (ov_paint) return PT_Enough (player);\n    ammo = weaponinfo")
-within(W, "\nA_WeaponReady\n", "\n}", "    // check for change\n", "    if (ov_paint && player->readyweapon == wp_bfg && player->pendingweapon == wp_nochange\n	&& pt[player-players].meter < 100) PT_LeaveBFG (player);\n    // check for change\n")
-within(W, "\nA_WeaponReady\n", "\n}", "    if (player->cmd.buttons & BT_ATTACK)\n    {\n", "    if (ov_paint && (player->cmd.buttons & BT_ATTACK) && !PT_Enough (player))\n    {\n	if (!player->attackdown) S_StartSound (player->mo, sfx_noway);\n	player->attackdown = true;\n    }\n    else if (player->cmd.buttons & BT_ATTACK)\n    {\n")
-within(W, "\nvoid A_ReFire\n", "\n}", "	 && player->health)\n", "	 && player->health && (!ov_paint || PT_Enough (player)))\n")
-within(W, "\nstatic void DecreaseAmmo(", "\n}", "    if (ammonum < NUMAMMO)\n", "    if (ov_paint) { player->ammo[am_clip] -= PT_Cost (player); return; }\n    if (ammonum < NUMAMMO)\n")
-within(W, "\nA_FireBFG\n", "\n}", "    P_SpawnPlayerMissile (player->mo, MT_BFG);\n", "    if (ov_paint) pt[player-players].meter = pt[player-players].points = 0;\n    P_SpawnPlayerMissile (player->mo, MT_BFG);\n    if (ov_paint) PT_LeaveBFG (player);\n")
-within(W, "\nA_FireCGun\n", "\n}", "    S_StartSound (player->mo, sfx_pistol);\n\n    if (!player->ammo[weaponinfo[player->readyweapon].ammo])\n", "    if (ov_paint && !PT_Enough (player)) return;\n    S_StartSound (player->mo, sfx_pistol);\n\n    if (!ov_paint && !player->ammo[weaponinfo[player->readyweapon].ammo])\n")
-within(W, "\nA_Saw\n", "\n}", "    damage = 2*", "    if (ov_paint) { if (!PT_Enough (player)) return; player->ammo[am_clip]--; }\n    damage = 2*")
-within(W, "\nA_Saw\n", "\n}", "    P_LineAttack (", "    if (ov_paint) PT_Blow (player, 48);\n    P_LineAttack (")
-within(W, "\nA_Punch\n", "\n}", "    P_LineAttack (", "    if (ov_paint) PT_Blow (player, 24);\n    P_LineAttack (")
+within(W, "\nboolean P_CheckAmmo (", "\n}", "    ammo = weaponinfo", "    if (ov_colorwar) return PT_Enough (player);\n    ammo = weaponinfo")
+within(W, "\nA_WeaponReady\n", "\n}", "    // check for change\n", "    if (ov_colorwar && player->readyweapon == wp_bfg && player->pendingweapon == wp_nochange\n	&& pt[player-players].meter < 100) PT_LeaveBFG (player);\n    // check for change\n")
+within(W, "\nA_WeaponReady\n", "\n}", "    if (player->cmd.buttons & BT_ATTACK)\n    {\n", "    if (ov_colorwar && (player->cmd.buttons & BT_ATTACK) && !PT_Enough (player))\n    {\n	if (!player->attackdown) S_StartSound (player->mo, sfx_noway);\n	player->attackdown = true;\n    }\n    else if (player->cmd.buttons & BT_ATTACK)\n    {\n")
+within(W, "\nvoid A_ReFire\n", "\n}", "	 && player->health)\n", "	 && player->health && (!ov_colorwar || PT_Enough (player)))\n")
+within(W, "\nstatic void DecreaseAmmo(", "\n}", "    if (ammonum < NUMAMMO)\n", "    if (ov_colorwar) { player->ammo[am_clip] -= PT_Cost (player); return; }\n    if (ammonum < NUMAMMO)\n")
+within(W, "\nA_FireBFG\n", "\n}", "    P_SpawnPlayerMissile (player->mo, MT_BFG);\n", "    if (ov_colorwar) pt[player-players].meter = pt[player-players].points = 0;\n    P_SpawnPlayerMissile (player->mo, MT_BFG);\n    if (ov_colorwar) PT_LeaveBFG (player);\n")
+within(W, "\nA_FireCGun\n", "\n}", "    S_StartSound (player->mo, sfx_pistol);\n\n    if (!player->ammo[weaponinfo[player->readyweapon].ammo])\n", "    if (ov_colorwar && !PT_Enough (player)) return;\n    S_StartSound (player->mo, sfx_pistol);\n\n    if (!ov_colorwar && !player->ammo[weaponinfo[player->readyweapon].ammo])\n")
+within(W, "\nA_Saw\n", "\n}", "    damage = 2*", "    if (ov_colorwar) { if (!PT_Enough (player)) return; player->ammo[am_clip]--; }\n    damage = 2*")
+within(W, "\nA_Saw\n", "\n}", "    P_LineAttack (", "    if (ov_colorwar) PT_Blow (player, 48);\n    P_LineAttack (")
+within(W, "\nA_Punch\n", "\n}", "    P_LineAttack (", "    if (ov_colorwar) PT_Blow (player, 24);\n    P_LineAttack (")
 for f, r in (("A_FirePistol", 32), ("A_FireShotgun", 24), ("A_FireShotgun2", 24), ("A_FireCGun", 32)):
     within(W, "\n%s\n" % f, "\n}", "    P_BulletSlope (player->mo);\n", "    pt_bulletradius = %d;\n    P_BulletSlope (player->mo);\n" % r)
-within(W, "\nvoid A_BFGSpray (", "\n}", "	P_DamageMobj (linetarget, mo->target,mo->target, damage);\n", "	if (ov_paint) PT_Splat (linetarget->x, linetarget->y, 96, YOURS, NULL);\n	pt_spray = 1;\n	P_DamageMobj (linetarget, mo->target,mo->target, damage);\n	pt_spray = 0;\n")
+within(W, "\nvoid A_BFGSpray (", "\n}", "	P_DamageMobj (linetarget, mo->target,mo->target, damage);\n", "	if (ov_colorwar) PT_Splat (linetarget->x, linetarget->y, 96, YOURS, NULL);\n	pt_spray = 1;\n	P_DamageMobj (linetarget, mo->target,mo->target, damage);\n	pt_spray = 0;\n")
 # monsters
 E = "doom/p_enemy.c"
 s = open(root + E).read(); assert s.count("P_CheckSight (") == 10
 s = s.replace("P_CheckSight (", "PT_Sees (")
-i = s.index("void A_VileAttack ("); s = s[:i] + s[i:].replace("    P_DamageMobj (actor->target, actor, actor, 20);", "    if (ov_paint) PT_Splat (actor->target->x, actor->target->y, 96, THEIRS, NULL);\n    P_DamageMobj (actor->target, actor, actor, 20);\n    if (ov_paint && !actor->target) return;", 1)
+i = s.index("void A_VileAttack ("); s = s[:i] + s[i:].replace("    P_DamageMobj (actor->target, actor, actor, 20);", "    if (ov_colorwar) PT_Splat (actor->target->x, actor->target->y, 96, THEIRS, NULL);\n    P_DamageMobj (actor->target, actor, actor, 20);\n    if (ov_colorwar && !actor->target) return;", 1)
 D = "P_DamageMobj (actor->target, actor, actor, damage);"; assert s.count(D) == 5
-s = s.replace(D, "{ if (ov_paint) PT_Splat (actor->target->x, actor->target->y, 32, THEIRS, NULL); " + D + " }")
+s = s.replace(D, "{ if (ov_colorwar) PT_Splat (actor->target->x, actor->target->y, 32, THEIRS, NULL); " + D + " }")
 open(root + E, "w").write(s)
 within(E, "\nboolean P_Move (", "\n}", "actor->info->speed*", "PT_Speed (actor)*", 2)
-within(E, "\nvoid A_Explode (", "\n}", "    P_RadiusAttack", "    if (ov_paint) PT_Barrel (thingy);\n    P_RadiusAttack")
+within(E, "\nvoid A_Explode (", "\n}", "    P_RadiusAttack", "    if (ov_colorwar) PT_Barrel (thingy);\n    P_RadiusAttack")
 # state check
 patch("doom/statehash.c",
- ('#include "r_state.h"\n', '#include "r_state.h"\n#include "paint.h"\n'),
+ ('#include "r_state.h"\n', '#include "r_state.h"\n#include "colorwar.h"\n'),
  ("void SH_Init(void)\n", """static u32 sec_K(void)
 {
     u32 h = h_new(); int n[3] = {0, 0, 0};
@@ -288,7 +288,7 @@ patch("doom/statehash.c",
 
 void SH_Init(void)
 """),
- ("    if (dump) { fputs(\"]}", "    u32 k = 0; if (ov_paint) { if (dump) fputs(\"],\\\"K\\\":[\", dump); first_in_record = 1; k = sec_K(); }\n    if (dump) { fputs(\"]}"),
- ("h = h_i32(h, t);\n", "h = h_i32(h, t);\n    if (ov_paint) h = h_i32(h, k);\n    char ks[16] = \"\"; if (ov_paint) snprintf(ks, sizeof ks, \" K=%08x\", k);\n"),
+ ("    if (dump) { fputs(\"]}", "    u32 k = 0; if (ov_colorwar) { if (dump) fputs(\"],\\\"K\\\":[\", dump); first_in_record = 1; k = sec_K(); }\n    if (dump) { fputs(\"]}"),
+ ("h = h_i32(h, t);\n", "h = h_i32(h, t);\n    if (ov_colorwar) h = h_i32(h, k);\n    char ks[16] = \"\"; if (ov_colorwar) snprintf(ks, sizeof ks, \" K=%08x\", k);\n"),
  ("T=%08x ALL", "T=%08x%s ALL"), ("m, s, l, t, h);", "m, s, l, t, ks, h);"))
 print("overrides added")

@@ -1,4 +1,4 @@
-# Variant: Kart racing (race the monsters through the level)
+# Variant: Hell Rally (race the monsters through the level)
 
 **Builds on:** `variants/views.md`
 

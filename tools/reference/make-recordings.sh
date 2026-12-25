@@ -1,9 +1,9 @@
 #!/bin/bash
-# Make tests/paint again: make-recordings.sh <chocolate-doom binary with the variants (build.sh, overrides.py)>
-# The bot (paint-bot.c) plays, and the recordings are then played back for the state checks.
+# Make tests/colorwar again: make-recordings.sh <chocolate-doom binary with the variants (build.sh, overrides.py)>
+# The bot (colorwar-bot.c) plays, and the recordings are then played back for the state checks.
 set -euo pipefail
-B=$(realpath "$1"); cd "$(dirname "$0")/../.."; O=$PWD/tests/paint; X=$(mktemp -d); mkdir -p "$O/reference-hashes"
-export HOME=$X SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy DOOM_OVERRIDE=paint; Q="-nosound -nomusic -nodraw"
+B=$(realpath "$1"); cd "$(dirname "$0")/../.."; O=$PWD/tests/colorwar; X=$(mktemp -d); mkdir -p "$O/reference-hashes"
+export HOME=$X SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy DOOM_OVERRIDE=colorwar; Q="-nosound -nomusic -nodraw"
 head(){ python3 -c "import sys; s,e,m,t=map(int,sys.argv[1:5]); c=open(sys.argv[5],'rb').read()[:4*t] if len(sys.argv)>5 else bytes(4*t); sys.stdout.buffer.write(bytes([109,s-1,e,m,0,0,0,0,0,1,0,0,0])+c+b'\x80')" "$@"; }
 while read -r n w s e m t seed give; do
   head "$s" "$e" "$m" "$t" > "$X/empty.lmp"

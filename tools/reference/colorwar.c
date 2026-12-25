@@ -1,5 +1,5 @@
-// Rules of variants/paint.md for the reference port (GPLv2, like Chocolate Doom). Game state only: nothing is drawn differently.
-// Added by overrides.py, switched on with DOOM_OVERRIDE=paint. Saved games don't hold the paint here.
+// Rules of variants/colorwar.md for the reference port (GPLv2, like Chocolate Doom). Game state only: nothing is drawn differently.
+// Added by overrides.py, switched on with DOOM_OVERRIDE=colorwar. Saved games don't hold the paint here.
 #include <stdlib.h>
 #include <string.h>
 #include "doomdef.h"
@@ -12,7 +12,7 @@
 #include "g_game.h"
 #include "m_bbox.h"
 #include "d_event.h"
-#include "paint.h"
+#include "colorwar.h"
 
 
 typedef __int128 big;
